@@ -99,3 +99,5 @@ this repository is MIT.
   [sel2rtl](https://github.com/tjamescouch/sel2rtl) →
   [owaveform](https://github.com/tjamescouch/owaveform). The attention
   block is the next stage.
+
+<img src="figures/wave_head.png" width="860" alt="The prediction head simulated in owaveform: start and done pulses for 8 held-out contexts, the pred staircase, and the character the chip picked annotated at each done pulse -- every pick equals the float model's argmax">
