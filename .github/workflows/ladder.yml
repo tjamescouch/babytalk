@@ -52,6 +52,10 @@ jobs:
           cd synth/out && iverilog -o talk_lm.vvp talk_lm.v talk_lm_tb.v
           vvp talk_lm.vvp | tee lm_sim.txt
           grep -q "STORY OK" lm_sim.txt
+      - name: "the parrot pair: train, emit both chips, integer reference"
+        run: python synth/gen_parrot.py
+      - name: "the parrot pair: Icarus referees both chips, bit for bit"
+        run: python synth/verify_parrot.py
       - name: "stage 1: generate the prediction head"
         run: SEL2RTL=../sel2rtl python synth/gen.py
       - name: "stage 1: Icarus referees the RTL, bit for bit"
@@ -65,8 +69,11 @@ jobs:
           npm install -g pnpm
           cd ../owaveform && pnpm install --frozen-lockfile
           cd tools/bench && node_modules/.bin/tsx ../../../babytalk/synth/sim.mjs
+          node_modules/.bin/tsx ../../../babytalk/synth/sim_parrot.mjs
       - name: "the waveform figure, drawn from the simulator's change lists"
         run: |
           pip install matplotlib
           python synth/render.py
           test -s figures/wave_head.png
+          python synth/render_parrot.py
+          test -s figures/parrot_chip.png

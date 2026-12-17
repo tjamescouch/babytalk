@@ -12,6 +12,10 @@ SEL2RTL=~/dev/sel2rtl python synth/gen.py  # emit talk_head.v + testbench
 python synth/verify.py                     # Icarus: RTL == reference, bit for bit
 cd ../owaveform/tools/bench && node_modules/.bin/tsx ../../../babytalk/synth/sim.mjs
 python synth/render.py                     # the waveform figure, from real change lists
+
+python synth/gen_parrot.py                 # the parrot, both ways: post- and pre-trained
+python synth/verify_parrot.py              # Icarus: both chips == reference, bit for bit
+python synth/render_parrot.py              # the learning-curve figure
 ```
 
 ![The chip picking next characters, simulated in owaveform](../figures/wave_head.png)
@@ -35,6 +39,38 @@ python synth/render.py                     # the waveform figure, from real chan
   every argmax — a three-way agreement (reference == Icarus ==
   owaveform), after which `render.py` draws the waveform figure above
   from owaveform's own change lists.
+
+## The parrot pair -- both modes of compilation
+
+![the empty chip catching the baked one inside a thousand characters](../figures/parrot_chip.png)
+
+sel2rtl compiles two ways: **after** training (the solved weights baked
+into the datapath) or **before** it (the training rule itself becomes
+the circuit, and the chip keeps learning). The ladder's middle rung
+gets both (`gen_parrot.py`):
+
+- **`parrot_post.v`** -- SEL trains the letter-transition table, the
+  rows are shifted and quantized (argmax-invariant, asserted), and the
+  chip scans a 65-entry ROM row per character to pick the next letter.
+- **`parrot_pre.v`** -- the training is compiled. A bigram's
+  cross-entropy argmin is won by the empirical transition counts, so
+  the whole learning rule is **one BRAM increment per character**. The
+  chip starts from zeros and learns the corpus's spelling as it
+  streams; by about a thousand characters its predictions ride the
+  baked chip's line. On 4,096 held-out characters the last local run
+  finished 30.3% to the baked chip's 29.8% -- the learner ahead,
+  because counting IS the argmin while adam(600) only approximates
+  it. CI retrains on every push and gates the gap at two points; the
+  exact figures drift with the training seed, the proximity may not.
+
+Both chips share one datapath shape -- a 65-cycle row scan, one memory
+read per cycle, the style that fits a small FPGA -- and three referees:
+the integer reference in `gen_parrot.py` predicts every number, Icarus
+(`verify_parrot.py`) must reproduce all 415 learning-curve points and
+both final counts **bit for bit** over the full 53,248-character
+stream, and owaveform (`sim_parrot.mjs`) must do the same on the short
+stream. The figure is drawn from those verified STEP lines, not from a
+model of them.
 
 ## What is staged next
 

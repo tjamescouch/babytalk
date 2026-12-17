@@ -98,6 +98,15 @@ this repository is MIT.
   change lists — through
   [sel2rtl](https://github.com/tjamescouch/sel2rtl) →
   [owaveform](https://github.com/tjamescouch/owaveform). The attention
-  block is the next stage.
+  block is the next stage. And the parrot is on silicon **both ways**:
+  a post-trained chip with SEL's table baked in, and a pre-trained one
+  whose circuit IS the training rule — one BRAM increment per
+  character — which starts empty, catches the baked chip inside a
+  thousand characters, and finishes within half a point of it on
+  held-out text (ahead, on the last local run: 30.3% vs 29.8%; CI
+  gates the gap at two points), every learning-curve point bit-exact
+  in two simulators.
+
+<img src="figures/parrot_chip.png" width="860" alt="Two parrot chips: the pre-trained learner's cumulative accuracy climbing from 20% to ride the post-trained chip's line within a thousand streamed characters -- every point verified bit for bit against the integer reference">
 
 <img src="figures/wave_head.png" width="860" alt="The prediction head simulated in owaveform: start and done pulses for 8 held-out contexts, the pred staircase, and the character the chip picked annotated at each done pulse -- every pick equals the float model's argmax">
