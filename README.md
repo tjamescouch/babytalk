@@ -32,9 +32,9 @@ removes it exactly — the mask is one indexed definition, `M`.
 
 ## The ladder
 
-Three models climb over the same corpus, each one selection in
-[`babytalk.sel`](babytalk.sel), and the claim of this page is the
-ordering of their held-out losses:
+Three models climb over the same corpus, one selection per file in
+[`src/models/`](src/models/) over a shared [`src/corpus.sel`](src/corpus.sel),
+and the claim of this page is the ordering of their held-out losses:
 
 | model | knows | held out (nats/char) |
 |---|---|---|
@@ -43,9 +43,10 @@ ordering of their held-out losses:
 | `talk` | sixteen letters of context, by attention | **1.497** |
 
 `context_helps = mumble_heldout - parrot_heldout` and
-`attention_helps = parrot_heldout - talk_heldout` are definitions at
-the bottom of the program. CI re-trains all three from scratch on every
-push and fails if either gap comes out non-positive.
+`attention_helps = parrot_heldout - talk_heldout` live in
+[`src/ladder.sel`](src/ladder.sel); `sel run` concatenates the files
+into one program. CI re-trains all three from scratch on every push
+and fails if either gap comes out non-positive.
 
 <img src="figures/parrot.png" width="640" alt="The parrot's 65x65 letter-transition table as a heatmap: the dense lowercase block, sparse uppercase rows that only start sentences, and the punctuation bands -- the corpus's spelling, visible as structure">
 
@@ -61,8 +62,10 @@ lines of text; CI replays it too.
 
 ```sh
 pip install git+https://github.com/tjamescouch/sel
-sel run babytalk.sel --show-all        # the whole ladder, ~35 s on a laptop
-sel compile babytalk.sel -o talk.py    # the same program as standalone JAX
+sel run src/corpus.sel src/models/*.sel src/ladder.sel --show-all
+                                       # the whole ladder, ~35 s on a laptop
+sel compile src/corpus.sel src/models/talk.sel -o talk.py
+                                       # the transformer as standalone JAX
 ```
 
 ## What is checked

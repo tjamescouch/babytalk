@@ -15,7 +15,7 @@ jobs:
           pip install git+https://github.com/tjamescouch/sel
           pip install git+https://github.com/tjamescouch/sellab
       - name: train the ladder
-        run: sel run babytalk.sel --show-all | tee out.txt
+        run: sel run src/corpus.sel src/models/*.sel src/ladder.sel --show-all | tee out.txt
       - name: the gaps must be positive
         run: |
           grep -E "context_helps|attention_helps" out.txt

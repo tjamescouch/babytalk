@@ -1,3 +1,4 @@
-:load babytalk.sel
+:load src/corpus.sel
+:load src/models/parrot.sel
 parrot
 :save figures/parrot.png

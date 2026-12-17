@@ -1,0 +1,6 @@
+-- parrot: a table of distributions, one per previous letter.
+
+parrot = @[B: [V, V]] E[(x, y) ~ Dtr] +[i] xent(B[x[i]], y[i]) / L
+parrot via adam(0.1, 600) batch 64
+
+parrot_heldout = E[(x, y) ~ Dte] +[i] xent(B[x[i]], y[i]) / L

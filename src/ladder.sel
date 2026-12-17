@@ -1,0 +1,5 @@
+-- The ladder: held-out losses must descend as models learn more
+-- structure. CI asserts both gaps are positive.
+
+context_helps   = mumble_heldout - parrot_heldout
+attention_helps = parrot_heldout - talk_heldout

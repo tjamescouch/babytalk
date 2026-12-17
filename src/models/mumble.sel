@@ -1,0 +1,6 @@
+-- mumble: one distribution over letters, context-blind.
+
+mumble = @[G: [V]] E[(x, y) ~ Dtr] +[i] xent(G, y[i]) / L
+mumble via adam(0.1, 300)
+
+mumble_heldout = E[(x, y) ~ Dte] +[i] xent(G, y[i]) / L
