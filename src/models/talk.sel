@@ -9,7 +9,7 @@ embed(v, d)  ? Em[v, d] = \x. Em[x]
 posenc(n, d) ? P[n, d]  = \xs. xs + P
 
 attn(dm, dk) ? Wq[dk, dm], Wk[dk, dm], Wv[dm, dm] = \xs. y
-  where y[i] = xs[i] + E[j ~ %[j; sqrt(dk)] M[i, j] - (Wq xs[i]) . (Wk xs[j])] (Wv xs[j])
+  where y[i] = xs[i] + E[j ~ %[j; sqrt(dk)] (M[i, j] - (Wq xs[i]) . (Wk xs[j]))] (Wv xs[j])
 
 ffn(dm, dh) ? W1[dh, dm], b1[dh], W2[dm, dh], b2[dm] = map(\x. x + W2 relu(W1 x + b1) + b2)
 
