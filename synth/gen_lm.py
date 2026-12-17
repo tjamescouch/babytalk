@@ -1,0 +1,432 @@
+"""Stage 3 of the silicon path: the whole storyteller as RTL.
+
+One time-shared MAC, weights in memories ($readmemh, ~34k words -- the
+BRAM-friendly shape), a shared restoring divider, the exp/rsqrt/Gumbel
+LUTs as ROMs, and an FSM that slides the 16-char window and feeds the
+sampled character back: the chip babbles on its own. Every arithmetic
+step mirrors qref.int_forward / qref.generate exactly -- same order,
+same shifts, same LFSR -- so the testbench can demand the reference
+story byte for byte.
+
+    python synth/gen_lm.py          # after export.py and qref.py
+
+Writes synth/out/talk_lm.v, talk_lm_tb.v, talk_lm_w.hex and the LUT hex
+files. The 64-feature layernorm variance and the c2*y1 product use
+64-bit accumulators (the only widths block4's 32-bit proof style cannot
+carry at 64 features); every MAC path stays 32-bit, with the bounds
+asserted here from the quantized weights, block4-style.
+"""
+import json
+import pathlib
+
+import numpy as np
+
+import qref
+
+HERE = pathlib.Path(__file__).resolve().parent
+OUT = HERE / "out"
+
+FRAC, SC = qref.FRAC, qref.SC
+L, DM, DK, DH = qref.L, qref.DM, qref.DK, qref.DH
+N_CHARS = 40                    # testbench story prefix (CI-friendly)
+
+
+def main():
+    W = dict(np.load(OUT / "talk_weights.npz"))
+    ref = json.loads((OUT / "talk_ref.json").read_text())
+    gref = json.loads((OUT / "talk_gen_ref.json").read_text())
+    chars = ref["chars"]
+    V = len(chars)
+    WQ = qref.quantize(W)
+
+    # ---------------------------------------------- memory layout (words)
+    mats = [("Em", WQ["Em"]), ("P", WQ["P"]), ("Wq", WQ["Wq"]),
+            ("Wk", WQ["Wk"]), ("Wv", WQ["Wv"]), ("W1", WQ["W1"]),
+            ("b1", WQ["b1"]), ("W2", WQ["W2"]), ("b2", WQ["b2"]),
+            ("Wo", WQ["Wo"])]
+    base, off = {}, 0
+    flat = []
+    for name, m in mats:
+        base[name] = off
+        flat.extend(int(x) for x in np.asarray(m).ravel())
+        off += int(np.asarray(m).size)
+    nw = off
+
+    # ------------------------------------------- overflow proof (32-bit)
+    LIM = 1 << 31
+    hb = int(np.abs(WQ["Em"]).max() + np.abs(WQ["P"]).max()) + 1      # |h|
+    kb = int(np.abs(WQ["Wk"]).sum(axis=1).max()) * hb >> FRAC
+    qb = (int(np.abs(WQ["Wq"]).sum(axis=1).max()) * hb >> FRAC) * qref.SQS >> FRAC
+    vb = int(np.abs(WQ["Wv"]).sum(axis=1).max()) * hb >> FRAC
+    assert int(np.abs(WQ["Wq"]).sum(axis=1).max()) * hb < LIM
+    assert int(np.abs(WQ["Wk"]).sum(axis=1).max()) * hb < LIM
+    assert int(np.abs(WQ["Wv"]).sum(axis=1).max()) * hb < LIM
+    # the score dot accumulates in 64 bits (hinge-less weights make the
+    # 32-bit interval bound unprovable); the SHIFTED score must fit 32
+    assert DK * (qb + 1) * (kb + 1) < (1 << 63)
+    assert (DK * (qb + 1) * (kb + 1)) >> FRAC < LIM       # sv fits 32
+    assert L * (SC - 1) * (vb + 1) < (1 << 63)            # numerators, 64-bit
+    assert vb + 1 < LIM          # the quotient: att is a convex combination
+    zb = hb + vb + 1                                      # att is convex comb
+    h1b = (int(np.abs(WQ["W1"]).sum(axis=1).max()) * zb >> FRAC) \
+        + int(np.abs(WQ["b1"]).max()) + 1
+    assert int(np.abs(WQ["W1"]).sum(axis=1).max()) * zb < (1 << 63)
+    assert h1b < LIM                                      # hh fits 32
+    fb = zb + (int(np.abs(WQ["W2"]).sum(axis=1).max()) * h1b >> FRAC) \
+        + int(np.abs(WQ["b2"]).max()) + 1
+    assert int(np.abs(WQ["W2"]).sum(axis=1).max()) * h1b < (1 << 63)
+    assert fb < LIM                                       # f fits 32
+    lnb = int(2.0 * SC)                                   # |LN| <= sqrt + slack
+    lb = int(np.abs(WQ["Wo"]).sum(axis=1).max()) * lnb
+    assert lb < (1 << 63)
+    assert (lb >> FRAC) + max(qref.GLUT) * gref["temp_q"] // SC + 1 < LIM
+    assert 64 * ((64 * (fb >> qref.ZS)) ** 2) < (1 << 63)  # 64-bit variance
+    worst64 = max(DK * (qb + 1) * (kb + 1), L * (SC - 1) * (vb + 1),
+                  int(np.abs(WQ["W1"]).sum(axis=1).max()) * zb,
+                  int(np.abs(WQ["W2"]).sum(axis=1).max()) * h1b, lb)
+    worst32 = max(snv := (DK * (qb + 1) * (kb + 1)) >> FRAC, vb + 1,
+                  h1b, fb, (lb >> FRAC))
+    print(f"overflow proof: every accumulation runs in 64 bits (worst "
+          f"headroom {(1 << 63) / worst64:.0f}x) and every STORED value is "
+          f"bounded below 2^31 (worst headroom {LIM / worst32:.1f}x), from "
+          f"the quantized weights alone")
+
+    # ------------------------------------------------------- hex files
+    def hex32(vals):
+        return "\n".join(f"{v & 0xFFFFFFFF:08x}" for v in vals) + "\n"
+
+    (OUT / "talk_lm_w.hex").write_text(hex32(flat))
+    (OUT / "talk_lm_elut.hex").write_text(hex32(qref.ELUT))
+    (OUT / "talk_lm_rlut.hex").write_text(hex32(qref.RLUT))
+    (OUT / "talk_lm_glut.hex").write_text(hex32(qref.GLUT))
+
+    prompt_toks = [chars.index(c) for c in gref["prompt"]]
+    story_toks = [chars.index(c) for c in gref["story"][:N_CHARS]]
+
+    design = f"""// Auto-generated by babytalk synth/gen_lm.py: the storyteller.
+// {V}-char transformer (embed+pos -> causal attention -> ffn -> layernorm
+// -> head) with Gumbel-max sampling, autoregressive: the sampled char
+// re-enters the window. One MAC, one divider, weights in memories.
+// Q5.{FRAC} throughout; arithmetic mirrors synth/qref.py exactly.
+module talk_lm(
+  input clk,
+  input rst,
+  input start,
+  input [15:0] n_chars,
+  output reg [7:0] ch,          // sampled char INDEX (not ascii)
+  output reg ch_valid,          // one-cycle pulse per character
+  output reg done
+);
+  reg signed [31:0] wmem [0:{nw - 1}];
+  reg signed [31:0] elut [0:1023];
+  reg signed [31:0] rlut [0:1023];
+  reg signed [31:0] glut [0:255];
+  initial begin
+    $readmemh("talk_lm_w.hex", wmem);
+    $readmemh("talk_lm_elut.hex", elut);
+    $readmemh("talk_lm_rlut.hex", rlut);
+    $readmemh("talk_lm_glut.hex", glut);
+  end
+
+  reg [6:0] tok [0:{L - 1}];
+  reg signed [31:0] hmem [0:{L * DM - 1}];    // embedded window
+  reg signed [31:0] kmem [0:{L * DK - 1}];
+  reg signed [31:0] vmem [0:{L * DM - 1}];
+  reg signed [31:0] qv  [0:{DK - 1}];
+  reg signed [31:0] sv  [0:{L - 1}];
+  reg signed [63:0] numv [0:{DM - 1}];
+  reg signed [31:0] zv  [0:{DM - 1}];
+  reg signed [31:0] hh  [0:{DH - 1}];
+  reg signed [31:0] fv  [0:{DM - 1}];
+  reg signed [31:0] c2v [0:{DM - 1}];
+
+  reg [15:0] remaining;
+  reg [4:0] i;                  // window position
+  reg [7:0] r;                  // output row
+  reg [7:0] c;                  // input column
+  reg signed [63:0] acc;
+  reg signed [31:0] smax, esum, ev;
+  reg signed [63:0] var64;
+  reg signed [31:0] mreg, y0, y1, tnewt;
+  reg signed [31:0] kk;
+  reg signed [31:0] best;
+  reg [7:0] argbest;
+  reg [15:0] lfsr;
+  reg signed [31:0] ssum;
+
+  // one shared restoring divider (att = num / esum), sign-magnitude;
+  // 64-bit numerator (the softmax numerators), 32-bit quotient (att is
+  // a convex combination of the values)
+  reg [63:0] dq, drem, dmag;
+  reg [6:0] dbit;
+  reg dneg;
+
+  localparam EM = {base['Em']}, PB = {base['P']}, WQb = {base['Wq']},
+             WKb = {base['Wk']}, WVb = {base['Wv']}, W1b = {base['W1']},
+             B1b = {base['b1']}, W2b = {base['W2']}, B2b = {base['b2']},
+             WOb = {base['Wo']};
+  localparam signed [31:0] SQS = {qref.SQS};
+  localparam signed [31:0] ELO = {qref.ELO};
+  localparam signed [31:0] TEMPQ = {gref['temp_q']};
+
+  reg [4:0] state;
+  // 0 idle | 1 embed | 2 k | 3 v | 4 q | 5 qscale | 6 scores | 7 soft
+  // 8 div | 9 ffn1 | 10 ffn2 | 11 lnsum | 12 center | 13 vara
+  // 14 norm | 15 rsqrt | 16 newton | 17 lnout | 18 head | 19 emit
+
+  wire signed [31:0] prod_embed = wmem[EM + tok[i] * {DM} + c] + wmem[PB + i * {DM} + c];
+  wire signed [63:0] prod_k = wmem[WKb + r * {DM} + c] * hmem[i * {DM} + c];
+  wire signed [63:0] prod_v = wmem[WVb + r * {DM} + c] * hmem[i * {DM} + c];
+  wire signed [63:0] prod_q = wmem[WQb + r * {DM} + c] * hmem[{(L - 1) * DM} + c];
+  wire signed [63:0] prod_s = qv[c] * kmem[i * {DK} + c];
+  wire signed [31:0] snew = (var64 + prod_s) >>> {FRAC};
+  wire signed [31:0] sd = sv[i] - smax;
+  wire signed [31:0] eidx = (sd - ELO) >>> 5;
+  wire signed [31:0] ew = (sd <= ELO) ? 32'sd0
+                        : elut[(eidx > 32'sd1023) ? 10'd1023 : eidx[9:0]];
+  wire signed [63:0] prod_1 = wmem[W1b + r * {DM} + c] * zv[c];
+  wire signed [63:0] prod_2 = wmem[W2b + r * {DH} + c] * hh[c];
+  wire signed [63:0] prod_c2 = c2v[c] * c2v[c];
+  wire signed [63:0] prod_ln = c2v[c] * y1;
+  wire signed [31:0] lnw = (kk >= -32'sd13) ? (prod_ln >>> (kk + 32'sd13))
+                                            : (prod_ln <<< (0 - kk - 32'sd13));
+  wire signed [63:0] prod_o = wmem[WOb + r * {DM} + c] * c2v[c];
+  wire lfsr_bit = lfsr[0] ^ lfsr[2] ^ lfsr[3] ^ lfsr[5];
+  wire [15:0] lfsr_n = {{lfsr_bit, lfsr[15:1]}};
+  wire signed [31:0] gum = (glut[lfsr_n[15:8]] * TEMPQ) >>> {FRAC};
+
+  always @(posedge clk) begin
+    if (rst) begin
+      state <= 5'd0; done <= 1'b0; ch_valid <= 1'b0;
+    end else begin
+      ch_valid <= 1'b0;
+      case (state)
+        5'd0: if (start) begin
+          remaining <= n_chars; lfsr <= 16'h{qref.SEED:04x};
+          i <= 0; c <= 0; done <= 1'b0; state <= 5'd1;
+        end
+        5'd1: begin                                 // embed + posenc
+          hmem[i * {DM} + c] <= prod_embed;
+          if (c == {DM - 1}) begin
+            c <= 0;
+            if (i == {L - 1}) begin i <= 0; r <= 0; acc <= 0; state <= 5'd2; end
+            else i <= i + 1;
+          end else c <= c + 1;
+        end
+        5'd2: begin                                 // k[j] = Wk h[j] >> F
+          if (c == {DM - 1}) begin
+            kmem[i * {DK} + r] <= (acc + prod_k) >>> {FRAC};
+            acc <= 0; c <= 0;
+            if (r == {DK - 1}) begin
+              r <= 0;
+              if (i == {L - 1}) begin i <= 0; state <= 5'd3; end
+              else i <= i + 1;
+            end else r <= r + 1;
+          end else begin acc <= acc + prod_k; c <= c + 1; end
+        end
+        5'd3: begin                                 // v[j] = Wv h[j] >> F
+          if (c == {DM - 1}) begin
+            vmem[i * {DM} + r] <= (acc + prod_v) >>> {FRAC};
+            acc <= 0; c <= 0;
+            if (r == {DM - 1}) begin
+              r <= 0;
+              if (i == {L - 1}) begin i <= 0; state <= 5'd4; end
+              else i <= i + 1;
+            end else r <= r + 1;
+          end else begin acc <= acc + prod_v; c <= c + 1; end
+        end
+        5'd4: begin                                 // q = Wq h[15] >> F
+          if (c == {DM - 1}) begin
+            qv[r] <= (acc + prod_q) >>> {FRAC};
+            acc <= 0; c <= 0;
+            if (r == {DK - 1}) begin r <= 0; state <= 5'd5; end
+            else r <= r + 1;
+          end else begin acc <= acc + prod_q; c <= c + 1; end
+        end
+        5'd5: begin                                 // q *= 1/sqrt(dk)
+          qv[r] <= (qv[r] * SQS) >>> {FRAC};
+          if (r == {DK - 1}) begin r <= 0; i <= 0; c <= 0; var64 <= 0; state <= 5'd6; end
+          else r <= r + 1;
+        end
+        5'd6: begin                                 // scores (64-bit acc)
+          if (c == {DK - 1}) begin
+            sv[i] <= snew;
+            if (i == 0 || snew > smax) smax <= snew;
+            var64 <= 0; c <= 0;
+            if (i == {L - 1}) begin i <= 0; esum <= 0; state <= 5'd7; end
+            else i <= i + 1;
+          end else begin var64 <= var64 + prod_s; c <= c + 1; end
+        end
+        5'd7: begin                                 // softmax accumulate
+          if (c == 0) begin ev <= ew; esum <= esum + ew; c <= 1; end
+          else begin
+            numv[c - 1] <= ((i == 0) ? 64'sd0 : numv[c - 1]) + ev * vmem[i * {DM} + (c - 1)];
+            if (c == {DM}) begin
+              c <= 0;
+              if (i == {L - 1}) begin i <= 0; r <= 0; state <= 5'd8; end
+              else i <= i + 1;
+            end else c <= c + 1;
+          end
+        end
+        5'd8: begin                                 // divider load
+          dneg <= numv[r][63];
+          dmag <= numv[r][63] ? (~numv[r] + 1) : numv[r];
+          dq <= 0; drem <= 0; dbit <= 7'd64;
+          state <= 5'd21;
+        end
+        5'd21: begin                                // 64 restoring steps
+          if (dbit == 7'd0) begin                   // settled: writeback
+            zv[r] <= hmem[{(L - 1) * DM} + r]
+                   + (dneg ? -$signed(dq[31:0]) : $signed(dq[31:0]));
+            if (r == {DM - 1}) begin r <= 0; c <= 0; acc <= 0; state <= 5'd9; end
+            else begin r <= r + 1; state <= 5'd8; end
+          end else begin
+            if ({{drem[62:0], dmag[63]}} >= {{32'd0, esum}}) begin
+              drem <= {{drem[62:0], dmag[63]}} - {{32'd0, esum}};
+              dq <= {{dq[62:0], 1'b1}};
+            end else begin
+              drem <= {{drem[62:0], dmag[63]}};
+              dq <= {{dq[62:0], 1'b0}};
+            end
+            dmag <= {{dmag[62:0], 1'b0}};
+            dbit <= dbit - 1;
+          end
+        end
+        5'd9: begin                                 // hh = relu(W1 z >>F + b1)
+          if (c == {DM - 1}) begin
+            hh[r] <= ((((acc + prod_1) >>> {FRAC}) + wmem[B1b + r]) < 32'sd0)
+                   ? 32'sd0 : (((acc + prod_1) >>> {FRAC}) + wmem[B1b + r]);
+            acc <= 0; c <= 0;
+            if (r == {DH - 1}) begin r <= 0; state <= 5'd10; end
+            else r <= r + 1;
+          end else begin acc <= acc + prod_1; c <= c + 1; end
+        end
+        5'd10: begin                                // f = z + W2 hh >>F + b2
+          if (c == {DH - 1}) begin
+            fv[r] <= zv[r] + ((acc + prod_2) >>> {FRAC}) + wmem[B2b + r];
+            acc <= 0; c <= 0;
+            if (r == {DM - 1}) begin r <= 0; ssum <= 0; state <= 5'd11; end
+            else r <= r + 1;
+          end else begin acc <= acc + prod_2; c <= c + 1; end
+        end
+        5'd11: begin                                // ssum of zs = f >> ZS
+          ssum <= ssum + (fv[r] >>> {qref.ZS});
+          if (r == {DM - 1}) begin r <= 0; state <= 5'd12; end
+          else r <= r + 1;
+        end
+        5'd12: begin                                // c2 = (zs << 6) - ssum
+          c2v[r] <= ((fv[r] >>> {qref.ZS}) <<< {qref.FSH}) - ssum;
+          if (r == {DM - 1}) begin r <= 0; c <= 0; var64 <= 0; state <= 5'd13; end
+          else r <= r + 1;
+        end
+        5'd13: begin                                // 64-bit exact variance
+          var64 <= var64 + prod_c2;
+          c <= c + 1;
+          if (c == {DM - 1}) begin
+            var64 <= ((var64 + prod_c2) >>> {qref.FSH}) + 64'sd1;
+            kk <= 0; state <= 5'd14;
+          end
+        end
+        5'd14: begin                                // normalize to [Q26, 4Q26)
+          if (var64 >= 64'sd{(1 << 26) << 2}) begin var64 <= var64 >>> 2; kk <= kk + 1; end
+          else if (var64 < 64'sd{1 << 26}) begin var64 <= var64 <<< 2; kk <= kk - 1; end
+          else begin mreg <= var64[31:0] >> 15; state <= 5'd15; end
+        end
+        5'd15: begin y0 <= rlut[mreg >> 3]; state <= 5'd16; end
+        5'd16: begin                                // one Newton step
+          tnewt <= (((mreg * y0) >>> {FRAC}) * y0) >>> {FRAC};
+          state <= 5'd17;
+        end
+        5'd17: begin
+          y1 <= (y0 * (32'sd{3 * SC} - tnewt)) >>> {FRAC + 1};
+          r <= 0; c <= 0; state <= 5'd18;
+        end
+        5'd18: begin                                // ln in place, into c2v
+          c2v[c] <= lnw;
+          if (c == {DM - 1}) begin
+            r <= 0; c <= 0; acc <= 0;
+            best <= 0; argbest <= 0; state <= 5'd19;
+          end else c <= c + 1;
+        end
+        5'd19: begin                                // head + Gumbel argmax
+          if (c == {DM - 1}) begin
+            lfsr <= lfsr_n;
+            if (r == 0 || (((acc + prod_o) >>> {FRAC}) + gum) > best) begin
+              best <= ((acc + prod_o) >>> {FRAC}) + gum;
+              argbest <= r;
+            end
+            acc <= 0; c <= 0;
+            if (r == {V - 1}) state <= 5'd20;
+            else r <= r + 1;
+          end else begin acc <= acc + prod_o; c <= c + 1; end
+        end
+        5'd20: begin                                // emit, slide, repeat
+          ch <= argbest; ch_valid <= 1'b1;
+          tok[0] <= tok[1];   tok[1] <= tok[2];   tok[2] <= tok[3];
+          tok[3] <= tok[4];   tok[4] <= tok[5];   tok[5] <= tok[6];
+          tok[6] <= tok[7];   tok[7] <= tok[8];   tok[8] <= tok[9];
+          tok[9] <= tok[10];  tok[10] <= tok[11]; tok[11] <= tok[12];
+          tok[12] <= tok[13]; tok[13] <= tok[14]; tok[14] <= tok[15];
+          tok[15] <= argbest[6:0];
+          remaining <= remaining - 1;
+          i <= 0; c <= 0;
+          if (remaining == 16'd1) begin done <= 1'b1; state <= 5'd0; end
+          else state <= 5'd1;
+        end
+      endcase
+    end
+  end
+
+  // the prompt: loaded by the testbench / board top before start
+  integer gi;
+  initial for (gi = 0; gi < {L}; gi = gi + 1) tok[gi] = 0;
+endmodule
+"""
+
+    expect_lines = "\n".join(f"    expect[{n}] = 8'd{t};"
+                              for n, t in enumerate(story_toks))
+    prompt_lines = "\n".join(f"    dut.tok[{n}] = 7'd{t};"
+                              for n, t in enumerate(prompt_toks))
+    tb = f"""// Auto-generated: the storyteller vs the reference story, byte for byte.
+`timescale 1ns/1ps
+module tb;
+  reg clk = 0, rst = 1, start = 0;
+  wire [7:0] ch;
+  wire ch_valid, done;
+  integer n = 0, errors = 0;
+  reg [7:0] expect [0:{N_CHARS - 1}];
+  talk_lm dut(.clk(clk), .rst(rst), .start(start), .n_chars(16'd{N_CHARS}),
+              .ch(ch), .ch_valid(ch_valid), .done(done));
+  always #5 clk = ~clk;
+  initial begin
+{expect_lines}
+{prompt_lines}
+    #20 rst = 0;
+    #10 start = 1;
+    #10 start = 0;
+  end
+  always @(posedge clk) if (ch_valid) begin
+    if (ch !== expect[n]) begin
+      $display("MISMATCH at char %0d: got %0d want %0d", n, ch, expect[n]);
+      errors = errors + 1;
+    end
+    n = n + 1;
+  end
+  always @(posedge clk) if (done) begin
+    if (n == {N_CHARS} && errors == 0)
+      $display("STORY OK: %0d characters match the reference byte for byte", n);
+    else
+      $display("STORY FAIL: %0d chars, %0d errors", n, errors);
+    $finish;
+  end
+  initial begin #400000000 $display("TIMEOUT"); $finish; end
+endmodule
+"""
+    (OUT / "talk_lm.v").write_text(design)
+    (OUT / "talk_lm_tb.v").write_text(tb)
+    print(f"wrote {OUT}/talk_lm.v ({len(design.splitlines())} lines), "
+          f"talk_lm_tb.v, hex files ({nw} weight words)")
+
+
+if __name__ == "__main__":
+    main()

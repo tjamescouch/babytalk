@@ -34,6 +34,10 @@ ELUT = [int(round(np.exp(-16.0 * (1 - i / LUT_N)) * SC)) for i in range(LUT_N)]
 RLUT = [0] * 256 + [int(round((1.0 / np.sqrt((i + 0.5) * 8 / SC)) * SC))
                     for i in range(256, LUT_N)]
 L, DM, DK, DH = 16, 64, 32, 128
+ZS = 8                                         # layernorm pre-shift: scale-
+#                                                invariant, sized so the
+#                                                64-bit variance interval
+#                                                bound closes (gen_lm.py)
 SQS = int(round(SC / np.sqrt(DK)))             # 1/sqrt(dk) in Q5.11
 FSH = 6                                        # log2(DM): the centering shift
 
@@ -89,7 +93,7 @@ def int_forward(WQ, toks):
     # layernorm, 64 features: c2 = 64*(x - mean), var exact, rsqrt LUT +
     # one Newton step; c2/sqrt(var_c) = d/sigma independent of the
     # feature count, so only the centering shifts differ from block4
-    zs = [x >> 2 for x in f]                   # scale-invariant headroom
+    zs = [x >> ZS for x in f]                  # scale-invariant headroom
     ssum = sum(zs)
     c2 = [(x << FSH) - ssum for x in zs]
     var = (sum(x * x for x in c2) >> FSH) + 1

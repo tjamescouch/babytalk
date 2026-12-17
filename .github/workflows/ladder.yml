@@ -45,6 +45,13 @@ jobs:
         run: python synth/export.py
       - name: "stage 2: the whole transformer in the integers, plus the sampler"
         run: python synth/qref.py
+      - name: "stage 3: generate the whole storyteller as RTL"
+        run: cd synth && python gen_lm.py
+      - name: "stage 3: Icarus plays the story back, byte for byte"
+        run: |
+          cd synth/out && iverilog -o talk_lm.vvp talk_lm.v talk_lm_tb.v
+          vvp talk_lm.vvp | tee lm_sim.txt
+          grep -q "STORY OK" lm_sim.txt
       - name: "stage 1: generate the prediction head"
         run: SEL2RTL=../sel2rtl python synth/gen.py
       - name: "stage 1: Icarus referees the RTL, bit for bit"
