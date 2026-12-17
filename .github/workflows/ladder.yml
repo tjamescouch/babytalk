@@ -27,3 +27,23 @@ jobs:
           rm figures/parrot.png
           python -m sellab < transcripts/parrot.txt
           test -f figures/parrot.png
+  synth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: install the toolchain
+        run: |
+          sudo apt-get update && sudo apt-get install -y iverilog
+          pip install "jax[cpu]" numpy
+          pip install git+https://github.com/tjamescouch/sel
+          git clone --depth 1 https://github.com/tjamescouch/sel2rtl ../sel2rtl
+      - name: "stage 0: export, independent forward, Q5.11 feasibility"
+        run: python synth/export.py
+      - name: "stage 1: generate the prediction head"
+        run: SEL2RTL=../sel2rtl python synth/gen.py
+      - name: "stage 1: Icarus referees the RTL, bit for bit"
+        run: python synth/verify.py
