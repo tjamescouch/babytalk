@@ -43,6 +43,8 @@ jobs:
           git clone --depth 1 https://github.com/tjamescouch/sel2rtl ../sel2rtl
       - name: "stage 0: export, independent forward, Q5.11 feasibility"
         run: python synth/export.py
+      - name: "stage 2: the whole transformer in the integers, plus the sampler"
+        run: python synth/qref.py
       - name: "stage 1: generate the prediction head"
         run: SEL2RTL=../sel2rtl python synth/gen.py
       - name: "stage 1: Icarus referees the RTL, bit for bit"
