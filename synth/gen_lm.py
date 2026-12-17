@@ -5,16 +5,24 @@ BRAM-friendly shape), a shared restoring divider, the exp/rsqrt/Gumbel
 LUTs as ROMs, and an FSM that slides the 16-char window and feeds the
 sampled character back: the chip babbles on its own. Every arithmetic
 step mirrors qref.int_forward / qref.generate exactly -- same order,
-same shifts, same LFSR -- so the testbench can demand the reference
-story byte for byte.
+same shifts, same clamps, same LFSR -- so the testbench can demand the
+reference story byte for byte.
 
     python synth/gen_lm.py          # after export.py and qref.py
 
-Writes synth/out/talk_lm.v, talk_lm_tb.v, talk_lm_w.hex and the LUT hex
-files. The 64-feature layernorm variance and the c2*y1 product use
-64-bit accumulators (the only widths block4's 32-bit proof style cannot
-carry at 64 features); every MAC path stays 32-bit, with the bounds
-asserted here from the quantized weights, block4-style.
+EVERY signal is 32 bits (owaveform's runtime treats wider signals as
+select-only, so a 64-bit datapath would be unsimulable there). The
+proof that 32 bits suffice has three legs, all mirrored from qref:
+  1. clamp rails on every stored activation (h, q, k, v, z, hh, ln, d)
+     make each MAC PRODUCT provably < 2^31, asserted here from the
+     quantized weights and the rail constants;
+  2. every accumulator adds through satadd, a saturating 32-bit adder
+     (pure sign logic), so overflow cannot wrap even in theory;
+  3. qref's gate pins ZERO rail/saturation engagements on real data --
+     the rails exist for the proof, not the signal.
+
+Writes synth/out/talk_lm.v, talk_lm_tb.v, talk_lm_w.hex and the LUT
+hex files.
 """
 import json
 import pathlib
@@ -28,6 +36,7 @@ OUT = HERE / "out"
 
 FRAC, SC = qref.FRAC, qref.SC
 L, DM, DK, DH = qref.L, qref.DM, qref.DK, qref.DH
+SAT = qref.SAT
 N_CHARS = 40                    # testbench story prefix (CI-friendly)
 
 
@@ -52,44 +61,41 @@ def main():
         off += int(np.asarray(m).size)
     nw = off
 
-    # ------------------------------------------- overflow proof (32-bit)
+    # --------------------------------- overflow proof (32-bit, per product)
+    # Each MAC product multiplies one weight by one RAIL-CLAMPED operand,
+    # so |product| <= |w|_max * rail < 2^31 holds statically; accumulators
+    # saturate (satadd) so they cannot wrap; qref's gate asserts the rails
+    # and the saturation never engage on real data.
     LIM = 1 << 31
-    hb = int(np.abs(WQ["Em"]).max() + np.abs(WQ["P"]).max()) + 1      # |h|
-    kb = int(np.abs(WQ["Wk"]).sum(axis=1).max()) * hb >> FRAC
-    qb = (int(np.abs(WQ["Wq"]).sum(axis=1).max()) * hb >> FRAC) * qref.SQS >> FRAC
-    vb = int(np.abs(WQ["Wv"]).sum(axis=1).max()) * hb >> FRAC
-    assert int(np.abs(WQ["Wq"]).sum(axis=1).max()) * hb < LIM
-    assert int(np.abs(WQ["Wk"]).sum(axis=1).max()) * hb < LIM
-    assert int(np.abs(WQ["Wv"]).sum(axis=1).max()) * hb < LIM
-    # the score dot accumulates in 64 bits (hinge-less weights make the
-    # 32-bit interval bound unprovable); the SHIFTED score must fit 32
-    assert DK * (qb + 1) * (kb + 1) < (1 << 63)
-    assert (DK * (qb + 1) * (kb + 1)) >> FRAC < LIM       # sv fits 32
-    assert L * (SC - 1) * (vb + 1) < (1 << 63)            # numerators, 64-bit
-    assert vb + 1 < LIM          # the quotient: att is a convex combination
-    zb = hb + vb + 1                                      # att is convex comb
-    h1b = (int(np.abs(WQ["W1"]).sum(axis=1).max()) * zb >> FRAC) \
-        + int(np.abs(WQ["b1"]).max()) + 1
-    assert int(np.abs(WQ["W1"]).sum(axis=1).max()) * zb < (1 << 63)
-    assert h1b < LIM                                      # hh fits 32
-    fb = zb + (int(np.abs(WQ["W2"]).sum(axis=1).max()) * h1b >> FRAC) \
-        + int(np.abs(WQ["b2"]).max()) + 1
-    assert int(np.abs(WQ["W2"]).sum(axis=1).max()) * h1b < (1 << 63)
-    assert fb < LIM                                       # f fits 32
-    lnb = int(2.0 * SC)                                   # |LN| <= sqrt + slack
-    lb = int(np.abs(WQ["Wo"]).sum(axis=1).max()) * lnb
-    assert lb < (1 << 63)
-    assert (lb >> FRAC) + max(qref.GLUT) * gref["temp_q"] // SC + 1 < LIM
-    assert 64 * ((64 * (fb >> qref.ZS)) ** 2) < (1 << 63)  # 64-bit variance
-    worst64 = max(DK * (qb + 1) * (kb + 1), L * (SC - 1) * (vb + 1),
-                  int(np.abs(WQ["W1"]).sum(axis=1).max()) * zb,
-                  int(np.abs(WQ["W2"]).sum(axis=1).max()) * h1b, lb)
-    worst32 = max(snv := (DK * (qb + 1) * (kb + 1)) >> FRAC, vb + 1,
-                  h1b, fb, (lb >> FRAC))
-    print(f"overflow proof: every accumulation runs in 64 bits (worst "
-          f"headroom {(1 << 63) / worst64:.0f}x) and every STORED value is "
-          f"bounded below 2^31 (worst headroom {LIM / worst32:.1f}x), from "
-          f"the quantized weights alone")
+    amax = {k: int(np.abs(v).max()) for k, v in WQ.items()}
+    prods = {
+        "Wq*h": amax["Wq"] * SAT["h"], "Wk*h": amax["Wk"] * SAT["h"],
+        "Wv*h": amax["Wv"] * SAT["h"], "q*k": SAT["q"] * SAT["k"],
+        "e*v": SC * SAT["v"], "W1*z": amax["W1"] * SAT["z"],
+        "W2*hh": amax["W2"] * SAT["hh"], "Wo*ln": amax["Wo"] * SAT["ln"],
+        "d*d": SAT["d"] * SAT["d"],
+    }
+    for name, p in prods.items():
+        assert p < LIM, f"{name} product {p} does not fit 32 bits"
+    # static interval bounds where the whole SUM already fits 32 bits
+    assert DK * SAT["q"] * SAT["k"] < LIM            # score dot, pre-shift
+    assert L * SC * SAT["v"] < LIM                   # softmax numerators
+    assert DM * SAT["d"] ** 2 + 1 < LIM              # exact variance
+    assert L * SC < LIM                              # esum
+    # the rsqrt chain: y0 from the LUT, one Newton step, then d*y1
+    y0max = max(qref.RLUT)
+    y1max = (y0max * 3 * SC) >> (FRAC + 1)
+    assert 8191 * y0max < LIM and y0max * 3 * SC < LIM
+    assert SAT["d"] * y1max < LIM, "layernorm product d*y1"
+    # the head: logits >> FRAC plus the tempered Gumbel draw
+    assert (DM * amax["Wo"] * SAT["ln"] >> FRAC) \
+        + (max(qref.GLUT) * gref["temp_q"] >> FRAC) < LIM
+    worst = max(max(prods.values()), DK * SAT["q"] * SAT["k"],
+                L * SC * SAT["v"], DM * SAT["d"] ** 2 + 1, SAT["d"] * y1max)
+    print(f"overflow proof: every product and every statically-bounded sum "
+          f"fits 32 bits (worst headroom {LIM / worst:.1f}x) from the "
+          f"quantized weights and the clamp rails alone; all other "
+          f"accumulation saturates, and qref pins zero engagements")
 
     # ------------------------------------------------------- hex files
     def hex32(vals):
@@ -108,6 +114,8 @@ def main():
 // -> head) with Gumbel-max sampling, autoregressive: the sampled char
 // re-enters the window. One MAC, one divider, weights in memories.
 // Q5.{FRAC} throughout; arithmetic mirrors synth/qref.py exactly.
+// EVERY signal is 32 bits: products are bounded by the clamp rails
+// (asserted at generation time), accumulators saturate via satadd.
 module talk_lm(
   input clk,
   input rst,
@@ -128,13 +136,24 @@ module talk_lm(
     $readmemh("talk_lm_glut.hex", glut);
   end
 
+  // the saturating accumulator: overflow cannot wrap, by sign logic
+  function signed [31:0] satadd(input signed [31:0] a, input signed [31:0] b);
+    satadd = (a >= 0 && b >= 0 && (a + b) < 0) ? 32'sh7FFFFFFF
+           : (a < 0 && b < 0 && (a + b) >= 0) ? 32'sh80000000
+           : (a + b);
+  endfunction
+  // the clamp rail on stores: makes the NEXT stage's products provable
+  function signed [31:0] clampv(input signed [31:0] x, input signed [31:0] lim);
+    clampv = (x > lim) ? lim : (x < -lim) ? -lim : x;
+  endfunction
+
   reg [6:0] tok [0:{L - 1}];
   reg signed [31:0] hmem [0:{L * DM - 1}];    // embedded window
   reg signed [31:0] kmem [0:{L * DK - 1}];
   reg signed [31:0] vmem [0:{L * DM - 1}];
   reg signed [31:0] qv  [0:{DK - 1}];
   reg signed [31:0] sv  [0:{L - 1}];
-  reg signed [63:0] numv [0:{DM - 1}];
+  reg signed [31:0] numv [0:{DM - 1}];
   reg signed [31:0] zv  [0:{DM - 1}];
   reg signed [31:0] hh  [0:{DH - 1}];
   reg signed [31:0] fv  [0:{DM - 1}];
@@ -144,9 +163,9 @@ module talk_lm(
   reg [4:0] i;                  // window position
   reg [7:0] r;                  // output row
   reg [7:0] c;                  // input column
-  reg signed [63:0] acc;
+  reg signed [31:0] acc;
   reg signed [31:0] smax, esum, ev;
-  reg signed [63:0] var64;
+  reg signed [31:0] varr;
   reg signed [31:0] mreg, y0, y1, tnewt;
   reg signed [31:0] kk;
   reg signed [31:0] best;
@@ -154,12 +173,13 @@ module talk_lm(
   reg [15:0] lfsr;
   reg signed [31:0] ssum;
 
-  // one shared restoring divider (att = num / esum), sign-magnitude;
-  // 64-bit numerator (the softmax numerators), 32-bit quotient (att is
-  // a convex combination of the values)
-  reg [63:0] dq, drem, dmag;
-  reg [6:0] dbit;
+  // one shared restoring divider (att = num / esum), sign-magnitude,
+  // 32-bit: the numerators are statically < 2^31, the quotient is a
+  // convex combination of the clamped values
+  reg [31:0] dq, drem, dmag;
+  reg [5:0] dbit;
   reg dneg;
+  wire [31:0] esum_u = esum;
 
   localparam EM = {base['Em']}, PB = {base['P']}, WQb = {base['Wq']},
              WKb = {base['Wk']}, WVb = {base['Wv']}, W1b = {base['W1']},
@@ -171,26 +191,28 @@ module talk_lm(
 
   reg [4:0] state;
   // 0 idle | 1 embed | 2 k | 3 v | 4 q | 5 qscale | 6 scores | 7 soft
-  // 8 div | 9 ffn1 | 10 ffn2 | 11 lnsum | 12 center | 13 vara
-  // 14 norm | 15 rsqrt | 16 newton | 17 lnout | 18 head | 19 emit
+  // 8 div-load | 21 div-step | 9 ffn1 | 10 ffn2 | 11 lnsum | 12 center
+  // 13 variance | 14 norm | 15 rsqrt | 16 newton | 17 y1 | 18 lnout
+  // 19 head | 20 emit
 
   wire signed [31:0] prod_embed = wmem[EM + tok[i] * {DM} + c] + wmem[PB + i * {DM} + c];
-  wire signed [63:0] prod_k = wmem[WKb + r * {DM} + c] * hmem[i * {DM} + c];
-  wire signed [63:0] prod_v = wmem[WVb + r * {DM} + c] * hmem[i * {DM} + c];
-  wire signed [63:0] prod_q = wmem[WQb + r * {DM} + c] * hmem[{(L - 1) * DM} + c];
-  wire signed [63:0] prod_s = qv[c] * kmem[i * {DK} + c];
-  wire signed [31:0] snew = (var64 + prod_s) >>> {FRAC};
+  wire signed [31:0] prod_k = wmem[WKb + r * {DM} + c] * hmem[i * {DM} + c];
+  wire signed [31:0] prod_v = wmem[WVb + r * {DM} + c] * hmem[i * {DM} + c];
+  wire signed [31:0] prod_q = wmem[WQb + r * {DM} + c] * hmem[{(L - 1) * DM} + c];
+  wire signed [31:0] prod_s = qv[c] * kmem[i * {DK} + c];
+  wire signed [31:0] snew = satadd(acc, prod_s) >>> {FRAC};
   wire signed [31:0] sd = sv[i] - smax;
   wire signed [31:0] eidx = (sd - ELO) >>> 5;
   wire signed [31:0] ew = (sd <= ELO) ? 32'sd0
                         : elut[(eidx > 32'sd1023) ? 10'd1023 : eidx[9:0]];
-  wire signed [63:0] prod_1 = wmem[W1b + r * {DM} + c] * zv[c];
-  wire signed [63:0] prod_2 = wmem[W2b + r * {DH} + c] * hh[c];
-  wire signed [63:0] prod_c2 = c2v[c] * c2v[c];
-  wire signed [63:0] prod_ln = c2v[c] * y1;
-  wire signed [31:0] lnw = (kk >= -32'sd13) ? (prod_ln >>> (kk + 32'sd13))
-                                            : (prod_ln <<< (0 - kk - 32'sd13));
-  wire signed [63:0] prod_o = wmem[WOb + r * {DM} + c] * c2v[c];
+  wire signed [31:0] prod_1 = wmem[W1b + r * {DM} + c] * zv[c];
+  wire signed [31:0] prod_2 = wmem[W2b + r * {DH} + c] * hh[c];
+  wire signed [31:0] prod_c2 = c2v[c] * c2v[c];
+  wire signed [31:0] mean = ssum >>> {qref.FSH};
+  wire signed [31:0] prod_ln = c2v[c] * y1;
+  wire signed [31:0] lnw = (kk >= -32'sd10) ? (prod_ln >>> (kk + 32'sd10))
+                                            : (prod_ln <<< (0 - kk - 32'sd10));
+  wire signed [31:0] prod_o = wmem[WOb + r * {DM} + c] * c2v[c];
   wire lfsr_bit = lfsr[0] ^ lfsr[2] ^ lfsr[3] ^ lfsr[5];
   wire [15:0] lfsr_n = {{lfsr_bit, lfsr[15:1]}};
   wire signed [31:0] gum = (glut[lfsr_n[15:8]] * TEMPQ) >>> {FRAC};
@@ -205,8 +227,8 @@ module talk_lm(
           remaining <= n_chars; lfsr <= 16'h{qref.SEED:04x};
           i <= 0; c <= 0; done <= 1'b0; state <= 5'd1;
         end
-        5'd1: begin                                 // embed + posenc
-          hmem[i * {DM} + c] <= prod_embed;
+        5'd1: begin                                 // embed + posenc, clamped
+          hmem[i * {DM} + c] <= clampv(prod_embed, 32'sd{SAT['h']});
           if (c == {DM - 1}) begin
             c <= 0;
             if (i == {L - 1}) begin i <= 0; r <= 0; acc <= 0; state <= 5'd2; end
@@ -215,52 +237,53 @@ module talk_lm(
         end
         5'd2: begin                                 // k[j] = Wk h[j] >> F
           if (c == {DM - 1}) begin
-            kmem[i * {DK} + r] <= (acc + prod_k) >>> {FRAC};
+            kmem[i * {DK} + r] <= clampv(satadd(acc, prod_k) >>> {FRAC}, 32'sd{SAT['k']});
             acc <= 0; c <= 0;
             if (r == {DK - 1}) begin
               r <= 0;
               if (i == {L - 1}) begin i <= 0; state <= 5'd3; end
               else i <= i + 1;
             end else r <= r + 1;
-          end else begin acc <= acc + prod_k; c <= c + 1; end
+          end else begin acc <= satadd(acc, prod_k); c <= c + 1; end
         end
         5'd3: begin                                 // v[j] = Wv h[j] >> F
           if (c == {DM - 1}) begin
-            vmem[i * {DM} + r] <= (acc + prod_v) >>> {FRAC};
+            vmem[i * {DM} + r] <= clampv(satadd(acc, prod_v) >>> {FRAC}, 32'sd{SAT['v']});
             acc <= 0; c <= 0;
             if (r == {DM - 1}) begin
               r <= 0;
               if (i == {L - 1}) begin i <= 0; state <= 5'd4; end
               else i <= i + 1;
             end else r <= r + 1;
-          end else begin acc <= acc + prod_v; c <= c + 1; end
+          end else begin acc <= satadd(acc, prod_v); c <= c + 1; end
         end
         5'd4: begin                                 // q = Wq h[15] >> F
           if (c == {DM - 1}) begin
-            qv[r] <= (acc + prod_q) >>> {FRAC};
+            qv[r] <= satadd(acc, prod_q) >>> {FRAC};
             acc <= 0; c <= 0;
             if (r == {DK - 1}) begin r <= 0; state <= 5'd5; end
             else r <= r + 1;
-          end else begin acc <= acc + prod_q; c <= c + 1; end
+          end else begin acc <= satadd(acc, prod_q); c <= c + 1; end
         end
-        5'd5: begin                                 // q *= 1/sqrt(dk)
-          qv[r] <= (qv[r] * SQS) >>> {FRAC};
-          if (r == {DK - 1}) begin r <= 0; i <= 0; c <= 0; var64 <= 0; state <= 5'd6; end
+        5'd5: begin                                 // q *= 1/sqrt(dk), clamp
+          qv[r] <= clampv((qv[r] * SQS) >>> {FRAC}, 32'sd{SAT['q']});
+          if (r == {DK - 1}) begin r <= 0; i <= 0; c <= 0; acc <= 0; state <= 5'd6; end
           else r <= r + 1;
         end
-        5'd6: begin                                 // scores (64-bit acc)
+        5'd6: begin                                 // scores (sat accumulate)
           if (c == {DK - 1}) begin
             sv[i] <= snew;
             if (i == 0 || snew > smax) smax <= snew;
-            var64 <= 0; c <= 0;
+            acc <= 0; c <= 0;
             if (i == {L - 1}) begin i <= 0; esum <= 0; state <= 5'd7; end
             else i <= i + 1;
-          end else begin var64 <= var64 + prod_s; c <= c + 1; end
+          end else begin acc <= satadd(acc, prod_s); c <= c + 1; end
         end
         5'd7: begin                                 // softmax accumulate
           if (c == 0) begin ev <= ew; esum <= esum + ew; c <= 1; end
           else begin
-            numv[c - 1] <= ((i == 0) ? 64'sd0 : numv[c - 1]) + ev * vmem[i * {DM} + (c - 1)];
+            numv[c - 1] <= satadd((i == 0) ? 32'sd0 : numv[c - 1],
+                                  ev * vmem[i * {DM} + (c - 1)]);
             if (c == {DM}) begin
               c <= 0;
               if (i == {L - 1}) begin i <= 0; r <= 0; state <= 5'd8; end
@@ -269,68 +292,67 @@ module talk_lm(
           end
         end
         5'd8: begin                                 // divider load
-          dneg <= numv[r][63];
-          dmag <= numv[r][63] ? (~numv[r] + 1) : numv[r];
-          dq <= 0; drem <= 0; dbit <= 7'd64;
+          dneg <= numv[r][31];
+          dmag <= numv[r][31] ? (~numv[r] + 1) : numv[r];
+          dq <= 0; drem <= 0; dbit <= 6'd32;
           state <= 5'd21;
         end
-        5'd21: begin                                // 64 restoring steps
-          if (dbit == 7'd0) begin                   // settled: writeback
-            zv[r] <= hmem[{(L - 1) * DM} + r]
-                   + (dneg ? -$signed(dq[31:0]) : $signed(dq[31:0]));
+        5'd21: begin                                // 32 restoring steps
+          if (dbit == 6'd0) begin                   // settled: writeback
+            zv[r] <= clampv(hmem[{(L - 1) * DM} + r]
+                   + (dneg ? -$signed(dq) : $signed(dq)), 32'sd{SAT['z']});
             if (r == {DM - 1}) begin r <= 0; c <= 0; acc <= 0; state <= 5'd9; end
             else begin r <= r + 1; state <= 5'd8; end
           end else begin
-            if ({{drem[62:0], dmag[63]}} >= {{32'd0, esum}}) begin
-              drem <= {{drem[62:0], dmag[63]}} - {{32'd0, esum}};
-              dq <= {{dq[62:0], 1'b1}};
+            if ({{drem[30:0], dmag[31]}} >= esum_u) begin
+              drem <= {{drem[30:0], dmag[31]}} - esum_u;
+              dq <= {{dq[30:0], 1'b1}};
             end else begin
-              drem <= {{drem[62:0], dmag[63]}};
-              dq <= {{dq[62:0], 1'b0}};
+              drem <= {{drem[30:0], dmag[31]}};
+              dq <= {{dq[30:0], 1'b0}};
             end
-            dmag <= {{dmag[62:0], 1'b0}};
+            dmag <= {{dmag[30:0], 1'b0}};
             dbit <= dbit - 1;
           end
         end
         5'd9: begin                                 // hh = relu(W1 z >>F + b1)
           if (c == {DM - 1}) begin
-            hh[r] <= ((((acc + prod_1) >>> {FRAC}) + wmem[B1b + r]) < 32'sd0)
-                   ? 32'sd0 : (((acc + prod_1) >>> {FRAC}) + wmem[B1b + r]);
+            hh[r] <= (((satadd(acc, prod_1) >>> {FRAC}) + wmem[B1b + r]) < 32'sd0)
+                   ? 32'sd0
+                   : clampv((satadd(acc, prod_1) >>> {FRAC}) + wmem[B1b + r],
+                            32'sd{SAT['hh']});
             acc <= 0; c <= 0;
             if (r == {DH - 1}) begin r <= 0; state <= 5'd10; end
             else r <= r + 1;
-          end else begin acc <= acc + prod_1; c <= c + 1; end
+          end else begin acc <= satadd(acc, prod_1); c <= c + 1; end
         end
         5'd10: begin                                // f = z + W2 hh >>F + b2
           if (c == {DH - 1}) begin
-            fv[r] <= zv[r] + ((acc + prod_2) >>> {FRAC}) + wmem[B2b + r];
+            fv[r] <= satadd(zv[r], (satadd(acc, prod_2) >>> {FRAC}) + wmem[B2b + r]);
             acc <= 0; c <= 0;
             if (r == {DM - 1}) begin r <= 0; ssum <= 0; state <= 5'd11; end
             else r <= r + 1;
-          end else begin acc <= acc + prod_2; c <= c + 1; end
+          end else begin acc <= satadd(acc, prod_2); c <= c + 1; end
         end
         5'd11: begin                                // ssum of zs = f >> ZS
           ssum <= ssum + (fv[r] >>> {qref.ZS});
           if (r == {DM - 1}) begin r <= 0; state <= 5'd12; end
           else r <= r + 1;
         end
-        5'd12: begin                                // c2 = (zs << 6) - ssum
-          c2v[r] <= ((fv[r] >>> {qref.ZS}) <<< {qref.FSH}) - ssum;
-          if (r == {DM - 1}) begin r <= 0; c <= 0; var64 <= 0; state <= 5'd13; end
+        5'd12: begin                                // d = zs - mean, clamped
+          c2v[r] <= clampv((fv[r] >>> {qref.ZS}) - mean, 32'sd{SAT['d']});
+          if (r == {DM - 1}) begin r <= 0; c <= 0; varr <= 0; state <= 5'd13; end
           else r <= r + 1;
         end
-        5'd13: begin                                // 64-bit exact variance
-          var64 <= var64 + prod_c2;
+        5'd13: begin                                // exact variance + 1
+          varr <= varr + prod_c2 + ((c == {DM - 1}) ? 32'sd1 : 32'sd0);
           c <= c + 1;
-          if (c == {DM - 1}) begin
-            var64 <= ((var64 + prod_c2) >>> {qref.FSH}) + 64'sd1;
-            kk <= 0; state <= 5'd14;
-          end
+          if (c == {DM - 1}) begin kk <= 0; state <= 5'd14; end
         end
         5'd14: begin                                // normalize to [Q26, 4Q26)
-          if (var64 >= 64'sd{(1 << 26) << 2}) begin var64 <= var64 >>> 2; kk <= kk + 1; end
-          else if (var64 < 64'sd{1 << 26}) begin var64 <= var64 <<< 2; kk <= kk - 1; end
-          else begin mreg <= var64[31:0] >> 15; state <= 5'd15; end
+          if (varr >= 32'sd{(1 << 26) << 2}) begin varr <= varr >>> 2; kk <= kk + 1; end
+          else if (varr < 32'sd{1 << 26}) begin varr <= varr <<< 2; kk <= kk - 1; end
+          else begin mreg <= varr >>> 15; state <= 5'd15; end
         end
         5'd15: begin y0 <= rlut[mreg >> 3]; state <= 5'd16; end
         5'd16: begin                                // one Newton step
@@ -342,7 +364,7 @@ module talk_lm(
           r <= 0; c <= 0; state <= 5'd18;
         end
         5'd18: begin                                // ln in place, into c2v
-          c2v[c] <= lnw;
+          c2v[c] <= clampv(lnw, 32'sd{SAT['ln']});
           if (c == {DM - 1}) begin
             r <= 0; c <= 0; acc <= 0;
             best <= 0; argbest <= 0; state <= 5'd19;
@@ -351,14 +373,14 @@ module talk_lm(
         5'd19: begin                                // head + Gumbel argmax
           if (c == {DM - 1}) begin
             lfsr <= lfsr_n;
-            if (r == 0 || (((acc + prod_o) >>> {FRAC}) + gum) > best) begin
-              best <= ((acc + prod_o) >>> {FRAC}) + gum;
+            if (r == 0 || ((satadd(acc, prod_o) >>> {FRAC}) + gum) > best) begin
+              best <= (satadd(acc, prod_o) >>> {FRAC}) + gum;
               argbest <= r;
             end
             acc <= 0; c <= 0;
             if (r == {V - 1}) state <= 5'd20;
             else r <= r + 1;
-          end else begin acc <= acc + prod_o; c <= c + 1; end
+          end else begin acc <= satadd(acc, prod_o); c <= c + 1; end
         end
         5'd20: begin                                // emit, slide, repeat
           ch <= argbest; ch_valid <= 1'b1;

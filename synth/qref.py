@@ -48,6 +48,48 @@ TEMP_Q = int(round(0.8 * SC))                  # temperature 0.8
 SEED = 0xACE1                                  # the story is this number
 
 
+# saturation rails: the 32-bit overflow proof's clamps, mirrored exactly
+# in the RTL. sat_count tracks engagements; the gate asserts none fire
+# on real data -- the rails exist for the proof, not the signal.
+SAT = {"h": 16383, "q": 2047, "k": 32767, "v": 32767,
+       "z": 27647, "hh": 65535, "ln": 16383, "d": 5791}
+sat_count = {k: 0 for k in SAT}
+sat_count["acc"] = 0
+I32MAX, I32MIN = (1 << 31) - 1, -(1 << 31)
+
+
+def sat(x, rail):
+    lim = SAT[rail]
+    if x > lim:
+        sat_count[rail] += 1
+        return lim
+    if x < -lim:
+        sat_count[rail] += 1
+        return -lim
+    return x
+
+
+def sacc(acc, prod):
+    """A saturating int32 add: the MAC accumulator the RTL implements
+    with pure 32-bit sign logic. Overflow is impossible by construction;
+    the gate asserts it never ENGAGES on real data."""
+    s = acc + prod
+    if s > I32MAX:
+        sat_count["acc"] += 1
+        return I32MAX
+    if s < I32MIN:
+        sat_count["acc"] += 1
+        return I32MIN
+    return s
+
+
+def dotsat(ws, xs):
+    acc = 0
+    for w, x in zip(ws, xs):
+        acc = sacc(acc, int(w) * int(x))
+    return acc
+
+
 def lfsr_step(s):
     """16-bit maximal LFSR, taps 16,15,13,4 (Fibonacci)."""
     bit = ((s >> 0) ^ (s >> 2) ^ (s >> 3) ^ (s >> 5)) & 1
@@ -69,12 +111,15 @@ def int_forward(WQ, toks):
     """Integer logits at the LAST position of a 16-token window --
     everything the generation loop needs, in the arithmetic the RTL
     will perform, in the same order."""
-    h = [WQ["Em"][t] + WQ["P"][i] for i, t in enumerate(toks)]     # embed+pos
-    q = [int(x) >> FRAC for x in (WQ["Wq"] @ h[L - 1])]
-    q = [(x * SQS) >> FRAC for x in q]                             # 1/sqrt(dk)
-    k = [[int(x) >> FRAC for x in (WQ["Wk"] @ h[j])] for j in range(L)]
-    v = [[int(x) >> FRAC for x in (WQ["Wv"] @ h[j])] for j in range(L)]
-    s = [sum(q[d] * k[j][d] for d in range(DK)) >> FRAC for j in range(L)]
+    h = [[sat(int(WQ["Em"][t][c]) + int(WQ["P"][i][c]), "h")
+          for c in range(DM)] for i, t in enumerate(toks)]         # embed+pos
+    q = [sat((dotsat(WQ["Wq"][d], h[L - 1]) >> FRAC) * SQS >> FRAC, "q")
+         for d in range(DK)]                                       # 1/sqrt(dk)
+    k = [[sat(dotsat(WQ["Wk"][d], h[j]) >> FRAC, "k") for d in range(DK)]
+         for j in range(L)]
+    v = [[sat(dotsat(WQ["Wv"][c], h[j]) >> FRAC, "v") for c in range(DM)]
+         for j in range(L)]
+    s = [dotsat(q, k[j]) >> FRAC for j in range(L)]
     m = max(s)
     esum, num = 0, [0] * DM
     for j in range(L):
@@ -82,21 +127,21 @@ def int_forward(WQ, toks):
         e = 0 if d <= ELO else ELUT[min(LUT_N - 1, (d - ELO) >> 5)]
         esum += e
         for c in range(DM):
-            num[c] += e * v[j][c]
+            num[c] = sacc(num[c], e * v[j][c])
     att = [sdiv(num[c], esum) for c in range(DM)]
-    z = [int(h[L - 1][c]) + att[c] for c in range(DM)]             # residual
-    hh = [max(0, (int(sum(WQ["W1"][u, c] * z[c] for c in range(DM))) >> FRAC)
-              + int(WQ["b1"][u])) for u in range(DH)]
-    mo = [(int(sum(WQ["W2"][c, u] * hh[u] for u in range(DH))) >> FRAC)
-          + int(WQ["b2"][c]) for c in range(DM)]
-    f = [z[c] + mo[c] for c in range(DM)]                          # residual
-    # layernorm, 64 features: c2 = 64*(x - mean), var exact, rsqrt LUT +
-    # one Newton step; c2/sqrt(var_c) = d/sigma independent of the
-    # feature count, so only the centering shifts differ from block4
+    z = [sat(int(h[L - 1][c]) + att[c], "z") for c in range(DM)]   # residual
+    hh = [sat(max(0, (dotsat(WQ["W1"][u], z) >> FRAC) + int(WQ["b1"][u])), "hh")
+          for u in range(DH)]
+    f = [sacc(z[c], (dotsat(WQ["W2"][c], hh) >> FRAC) + int(WQ["b2"][c]))
+         for c in range(DM)]                                       # residual
+    # layernorm, 64 features, deviation-direct: d = zs - mean with d
+    # clamped (the 32-bit proof rail), var = sum d^2 exact, rsqrt LUT +
+    # one Newton step. With pre-scale 1 the output shift is 10 + kk:
+    # out = d*y1 >> (10+kk) = d*SC/sqrt(var) = (d/sigma)*SC/8*8
     zs = [x >> ZS for x in f]                  # scale-invariant headroom
-    ssum = sum(zs)
-    c2 = [(x << FSH) - ssum for x in zs]
-    var = (sum(x * x for x in c2) >> FSH) + 1
+    mean = sum(zs) >> FSH
+    c2 = [sat(x - mean, "d") for x in zs]
+    var = sum(x * x for x in c2) + 1
     mm, kk = var, 0
     while mm >= (Q26 << 2):
         mm >>= 2
@@ -111,10 +156,9 @@ def int_forward(WQ, toks):
     ln = []
     for x in c2:
         prod = x * y1
-        sh = 13 + kk
-        ln.append((prod >> sh) if sh >= 0 else (prod << -sh))
-    return [int(sum(WQ["Wo"][t, c] * ln[c] for c in range(DM))) >> FRAC
-            for t in range(len(WQ["Wo"]))]
+        sh = 10 + kk
+        ln.append(sat((prod >> sh) if sh >= 0 else (prod << -sh), "ln"))
+    return [dotsat(WQ["Wo"][t], ln) >> FRAC for t in range(len(WQ["Wo"]))]
 
 
 def generate(WQ, chars, prompt, n, seed=SEED, temp_q=TEMP_Q):
@@ -159,6 +203,8 @@ def main():
     print(f"integer datapath vs float teacher: next-char top-1 agreement "
           f"{agree:.1%} on {len(X)} windows")
     assert agree > 0.85
+    print(f"saturation rails engaged: {sat_count} (must be all zero)")
+    assert all(v == 0 for v in sat_count.values()), sat_count
 
     # gate 2: generation is deterministic, and the story is the reference
     prompt = "once upon a time"
