@@ -91,6 +91,9 @@ this repository is MIT.
   draw family in sel; when it lands, the generated text joins this page.
 - **the attention map** — exposing the trained head's weights on a
   held-out window as a drawable definition.
-- **silicon** — the same arithmetic, quantized and placed on an FPGA:
+- **silicon** — underway in [`synth/`](synth/): Q5.11 carries the
+  model at 99.8% next-char agreement, and the prediction head already
+  runs as generated Verilog, bit-exact against the reference, through
   [sel2rtl](https://github.com/tjamescouch/sel2rtl) →
-  [owaveform](https://github.com/tjamescouch/owaveform).
+  [owaveform](https://github.com/tjamescouch/owaveform). The attention
+  block is the next stage.
