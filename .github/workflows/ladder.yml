@@ -47,3 +47,17 @@ jobs:
         run: SEL2RTL=../sel2rtl python synth/gen.py
       - name: "stage 1: Icarus referees the RTL, bit for bit"
         run: python synth/verify.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: "stage 1: owaveform referees the same RTL"
+        run: |
+          git clone --depth 1 https://github.com/tjamescouch/owaveform ../owaveform
+          npm install -g pnpm
+          cd ../owaveform && pnpm install --frozen-lockfile
+          cd tools/bench && node_modules/.bin/tsx ../../../babytalk/synth/sim.mjs
+      - name: "the waveform figure, drawn from the simulator's change lists"
+        run: |
+          pip install matplotlib
+          python synth/render.py
+          test -s figures/wave_head.png

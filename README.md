@@ -93,7 +93,9 @@ this repository is MIT.
   held-out window as a drawable definition.
 - **silicon** — underway in [`synth/`](synth/): Q5.11 carries the
   model at 99.8% next-char agreement, and the prediction head already
-  runs as generated Verilog, bit-exact against the reference, through
+  runs as generated Verilog — bit-exact in Icarus, argmax-exact in
+  owaveform, with the waveform figure drawn from the simulator's own
+  change lists — through
   [sel2rtl](https://github.com/tjamescouch/sel2rtl) →
   [owaveform](https://github.com/tjamescouch/owaveform). The attention
   block is the next stage.

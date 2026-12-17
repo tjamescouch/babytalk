@@ -77,8 +77,11 @@ def main():
     assert agree > 0.9
 
     np.savez(OUT / "talk_weights.npz", **W)
+    chars = sorted(set((ROOT / "corpus.txt").read_text()))
     ref = {
         "frac": FRAC,
+        "chars": chars,
+        "context": ["".join(chars[t] for t in Xte[i]) for i in range(8)],
         "head_in": [np.rint(head_in_q[i, -1] * (1 << FRAC)).astype(int).tolist()
                     for i in range(8)],
         "logits": [logits_np[i, -1].tolist() for i in range(8)],
