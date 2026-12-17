@@ -1,0 +1,3 @@
+:load babytalk.sel
+parrot
+:save figures/parrot.png

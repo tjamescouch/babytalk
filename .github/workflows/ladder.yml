@@ -1,0 +1,29 @@
+name: ladder
+on: [push, pull_request]
+jobs:
+  ladder:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: install the toolchain
+        run: |
+          pip install "jax[cpu]" numpy matplotlib pyyaml
+          pip install git+https://github.com/tjamescouch/sel
+          pip install git+https://github.com/tjamescouch/sellab
+      - name: train the ladder
+        run: sel run babytalk.sel --show-all | tee out.txt
+      - name: the gaps must be positive
+        run: |
+          grep -E "context_helps|attention_helps" out.txt
+          awk '/context_helps|attention_helps/ { if ($3 + 0 <= 0) { print "ladder inverted:", $0; bad = 1 } } END { exit bad }' out.txt
+      - name: the figure must replay from its transcript
+        env:
+          MPLBACKEND: Agg
+        run: |
+          rm figures/parrot.png
+          python -m sellab < transcripts/parrot.txt
+          test -f figures/parrot.png
