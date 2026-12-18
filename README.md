@@ -5,12 +5,21 @@ you can read. No framework, no training loop, no python — the repo is
 [sel](https://github.com/tjamescouch/sel), pngs, and text. The model is
 a selection; training is what `@` means.
 
+```math
+\hat\theta \;=\; \arg\min_{\theta}\ \mathbb{E}_{(x,\,y) \sim D_{\mathrm{tr}}}\ \frac{1}{L}\sum_{i} \mathrm{xent}\big(\mathrm{net}_\theta(x)_i,\; y_i\big)
+```
+
 ```sel
 talk = @ E[(x, y) ~ Dtr] +[i] xent(net(x)[i], y[i]) / L
 talk via adam(0.01, 4000) batch 64
 ```
 
-where `net` is a causal transformer in five lines:
+where `net` is a causal transformer in five lines — its attention
+block exactly
+
+```math
+y_i \;=\; x_i + \sum_{j \le i} \frac{e^{(W_q x_i)\cdot(W_k x_j)/\sqrt{d_k}}}{\sum_{j' \le i} e^{(W_q x_i)\cdot(W_k x_{j'})/\sqrt{d_k}}}\; W_v x_j
+```
 
 ```sel
 embed(v, d)  ? Em[v, d] = \x. Em[x]
@@ -41,6 +50,11 @@ and the claim of this page is the ordering of their held-out losses:
 | `mumble` | which letters are common | 3.044 |
 | `parrot` | which letter follows which | 2.298 |
 | `talk` | sixteen letters of context, by attention | **1.497** |
+
+```math
+\mathrm{context\ helps:}\ \ell_{\mathrm{mumble}} - \ell_{\mathrm{parrot}} > 0,
+\qquad \mathrm{attention\ helps:}\ \ell_{\mathrm{parrot}} - \ell_{\mathrm{talk}} > 0
+```
 
 `context_helps = mumble_heldout - parrot_heldout` and
 `attention_helps = parrot_heldout - talk_heldout` live in
