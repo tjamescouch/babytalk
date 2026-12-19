@@ -1,11 +1,12 @@
 # The silicon path
 
 Scripts that take `talk` — the ladder's transformer — all the way to
-self-babbling Verilog, one verified stage at a time. The Stage 1 emitter
+self-babbling Verilog, teacher-distilled Q5.11 ROMs, and Lattice ECP5
+synthesis audits, one verified stage at a time. The Stage 1 emitter
 lives in [sel2rtl](https://github.com/tjamescouch/sel2rtl); this folder
 holds export, quantisation feasibility, full-model integer reference,
-RTL generation, and three-way verification (`qref.py == Icarus ==
-owaveform`) for every stage.
+RTL generation, teacher-to-silicon distillation, ECP5 resource audits,
+and three-way verification (`qref.py == Icarus == owaveform`).
 
 ```sh
 python synth/export.py                     # Stage 0: train, export, verify, measure Q5.11
@@ -18,6 +19,8 @@ cd ../owaveform/tools/bench && node_modules/.bin/tsx ../../../babytalk/synth/sim
 python synth/render.py                     # Stage 1 waveform figure
 python synth/render_lm.py                  # Stage 3 40-char storyteller waveform figure
 python synth/render_attn.py                # held-out causal attention & next-char belief
+python synth/distill_taught.py             # Stage 4: teacher -> 34k-weight Q5.11 distillation
+python synth/ecp5_audit.py                 # Stage 5: Lattice ECP5 Yosys + @owaveform/synth audit
 
 python synth/gen_parrot.py                 # the parrot, both ways: post- and pre-trained
 python synth/verify_parrot.py              # Icarus: both chips == reference, bit for bit
@@ -57,6 +60,28 @@ python synth/render_parrot.py              # the learning-curve figure
   simulation units), `qref.py`, Icarus Verilog, and `owaveform` match
   **byte for byte**, and `render_lm.py` draws `figures/wave_lm.png`
   directly from `owaveform`'s change lists.
+- **Stage 4 — teacher-to-silicon distillation** (`distill_taught.py`):
+  trains a 2-layer pre-norm, 4-head, 64-character-context teacher
+  (`111,360` weights, reaching `1.3129` nats/char strided-tail loss with
+  zero target overlap into `Dte`), precomputes full-context soft logits,
+  and distils them (`T = 1.5`, `alpha = 0.5`) into `talk`'s exact
+  34,112-weight post-norm student. Across all `25,540` held-out `Dte`
+  windows (`408,640` target characters), held-out loss drops from
+  **`1.4829` to `1.4300` nats/char** in both float64 and Q5.11 (`+0.0530`
+  nats/char gain), Q5.11 integer-datapath top-1 agreement reaches
+  **`97.0%`** with **zero** saturation rail engagements across all 9
+  clamp rails, and loading `taught_lm_w.hex` into **unmodified
+  `talk_lm.v`** passes Icarus's 40-character autoregressive story test
+  **byte for byte**.
+- **Stage 5 — Lattice ECP5 FPGA synthesis audit** (`ecp5_audit.py` +
+  `ecp5_owaveform.mjs`, Yosys `0.72` `synth_ecp5`):
+
+| Module | Verilog file | `LUT4` | `TRELLIS_FF` | `MULT18X18D` (DSP) | RAM / ROM mapping & physical ECP5 board note |
+| --- | --- | ---: | ---: | ---: | --- |
+| `parrot_post` | `parrot_post.v` | 3,884 | 49 | 1 | Fits `LFE5U-25F` / `45F` / `85F` out of the box (`16.0%` of `25F` LUTs) |
+| `parrot_pre` | `parrot_pre.v` | 8,606 | 58 | 2 | `2,120` `TRELLIS_DPR16X4` LUTRAM; fits `LFE5U-25F` / `45F` / `85F` (`35.4%` of `25F` LUTs) |
+| `mlp_seq` | `talk_head.v` | — | 6 | 4 | `4` DSPs (`14%` of `25F`); `wmem` async read wire + 65-port `buf_a` load need 1-cycle sync BRAM port |
+| `talk_lm` | `talk_lm.v` | — | 44 | **26** | **`26` DSPs fit `LFE5U-25F` (`28`), `45F` (`72`), `85F` (`156`)**; muxing the 9 state-exclusive `prod_*` wires onto one shared `32x32` multiplier drops DSPs from `26` → `4`, and wrapping `wmem` (`34,112` Q5.11 weights) in a 1-cycle synchronous 16-bit read maps weights to `34` `DP16KD` BRAMs (inside `LFE5U-25F`'s `56` `DP16KD` budget) |
 
 ![The prediction head picking next characters, simulated in owaveform](../figures/wave_head.png)
 
