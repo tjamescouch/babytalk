@@ -63,17 +63,22 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: "stage 1: owaveform referees the same RTL"
+      - name: "owaveform referees Stage 1, Stage 3, and the parrot pair"
         run: |
           git clone --depth 1 https://github.com/tjamescouch/owaveform ../owaveform
           npm install -g pnpm
           cd ../owaveform && pnpm install --frozen-lockfile
           cd tools/bench && node_modules/.bin/tsx ../../../babytalk/synth/sim.mjs
           node_modules/.bin/tsx ../../../babytalk/synth/sim_parrot.mjs
-      - name: "the waveform figure, drawn from the simulator's change lists"
+          node_modules/.bin/tsx ../../../babytalk/synth/sim_lm.mjs
+      - name: "the waveform and attention figures, drawn from real traces and weights"
         run: |
           pip install matplotlib
           python synth/render.py
           test -s figures/wave_head.png
           python synth/render_parrot.py
           test -s figures/parrot_chip.png
+          python synth/render_lm.py
+          test -s figures/wave_lm.png
+          python synth/render_attn.py
+          test -s figures/attn.png

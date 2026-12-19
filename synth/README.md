@@ -1,44 +1,64 @@
 # The silicon path
 
-Scripts that take `talk` — the ladder's transformer — toward Verilog,
-one verified stage at a time. The emitter lives in
-[sel2rtl](https://github.com/tjamescouch/sel2rtl); this folder holds
-the babytalk side of the bridge: export, quantisation feasibility,
-and generation plus a bit-exact referee for each stage.
+Scripts that take `talk` — the ladder's transformer — all the way to
+self-babbling Verilog, one verified stage at a time. The Stage 1 emitter
+lives in [sel2rtl](https://github.com/tjamescouch/sel2rtl); this folder
+holds export, quantisation feasibility, full-model integer reference,
+RTL generation, and three-way verification (`qref.py == Icarus ==
+owaveform`) for every stage.
 
-```
-python synth/export.py                     # train, export, verify, measure Q5.11
-SEL2RTL=~/dev/sel2rtl python synth/gen.py  # emit talk_head.v + testbench
-python synth/verify.py                     # Icarus: RTL == reference, bit for bit
+```sh
+python synth/export.py                     # Stage 0: train, export, verify, measure Q5.11
+SEL2RTL=~/dev/sel2rtl python synth/gen.py  # Stage 1: emit talk_head.v + testbench
+python synth/verify.py                     # Stage 1: Icarus == reference, bit for bit
+python synth/qref.py                       # Stage 2: all-integer transformer + Gumbel-max
+cd synth && python gen_lm.py && cd ..      # Stage 3: emit 34,112-weight talk_lm.v + hex ROMs
 cd ../owaveform/tools/bench && node_modules/.bin/tsx ../../../babytalk/synth/sim.mjs
-python synth/render.py                     # the waveform figure, from real change lists
+cd ../owaveform/tools/bench && node_modules/.bin/tsx ../../../babytalk/synth/sim_lm.mjs
+python synth/render.py                     # Stage 1 waveform figure
+python synth/render_lm.py                  # Stage 3 40-char storyteller waveform figure
+python synth/render_attn.py                # held-out causal attention & next-char belief
 
 python synth/gen_parrot.py                 # the parrot, both ways: post- and pre-trained
 python synth/verify_parrot.py              # Icarus: both chips == reference, bit for bit
+cd ../owaveform/tools/bench && node_modules/.bin/tsx ../../../babytalk/synth/sim_parrot.mjs
 python synth/render_parrot.py              # the learning-curve figure
 ```
 
-![The chip picking next characters, simulated in owaveform](../figures/wave_head.png)
+![The full storyteller babbling 40 characters on its own in owaveform](../figures/wave_lm.png)
 
 ## What runs today
 
 - **Stage 0 — export** (`export.py`): trains `talk` from the repo's own
   sel sources, exports every weight, and re-runs the whole model in an
   independent numpy forward pass that must agree with sel (observed:
-  1.7e-14). Then the feasibility question: quantise every weight to
-  **Q5.11** (the format sel2rtl's board work uses) and count next-char
-  top-1 flips — observed **99.8% agreement** over 64 held-out windows,
-  so Q5.11 carries the model.
+  `1.7e-14`). Quantising every weight to **Q5.11** yields **99.8%
+  agreement** over 64 held-out windows.
 - **Stage 1 — the prediction head** (`gen.py` + `verify.py` +
-  `sim.mjs`): the 65×64 output matvec plus a hardware argmax, as a
-  sequential fixed-point MAC engine (one multiply per cycle — the
-  shape that can share DSPs, which is what the board needs). Two
-  simulators referee it: Icarus must reproduce the reference integer
-  logits **bit for bit** on 8 held-out probes, and
-  [owaveform](https://github.com/tjamescouch/owaveform) must agree on
-  every argmax — a three-way agreement (reference == Icarus ==
-  owaveform), after which `render.py` draws the waveform figure above
-  from owaveform's own change lists.
+  `sim.mjs` + `render.py`): the 65×64 output matvec plus a hardware
+  argmax, as a sequential fixed-point MAC engine (one multiply per
+  cycle). Icarus reproduces the reference integer logits **bit for bit**
+  on 8 held-out probes, and
+  [owaveform](https://github.com/tjamescouch/owaveform) agrees on every
+  argmax (`wave_head.png`).
+- **Stage 2 — the integer transformer & sampler** (`qref.py`): the
+  entire causal block in 32-bit signed integers — Q5.11 activations,
+  clamp rails that statically prove every MAC product fits `< 2^31`
+  with **zero** rail or saturating-adder engagements on real data, LUT
+  `exp` and `rsqrt` (+ one Newton step), exact variance, and a 16-bit
+  LFSR Gumbel-max sampler (`92.7%` top-1 agreement with float64 across
+  1,024 held-out windows).
+- **Stage 3 — the self-babbling storyteller RTL** (`gen_lm.py` +
+  `sim_lm.mjs` + `render_lm.py`): `talk_lm.v` (`295` lines of Verilog),
+  holding all `34,112` Q5.11 weights in `$readmemh` memory (`wmem`), one
+  time-shared MAC, one 32-bit restoring divider, and a 21-state FSM that
+  slides the 16-character window after each sampled character. Over **40
+  generated characters** (`5,037,803` clock cycles, `50,378,035`
+  simulation units), `qref.py`, Icarus Verilog, and `owaveform` match
+  **byte for byte**, and `render_lm.py` draws `figures/wave_lm.png`
+  directly from `owaveform`'s change lists.
+
+![The prediction head picking next characters, simulated in owaveform](../figures/wave_head.png)
 
 ## The parrot pair -- both modes of compilation
 
@@ -71,16 +91,3 @@ both final counts **bit for bit** over the full 53,248-character
 stream, and owaveform (`sim_parrot.mjs`) must do the same on the short
 stream. The figure is drawn from those verified STEP lines, not from a
 model of them.
-
-## What is staged next
-
-- **The attention block.** sel2rtl's `example_block.py` proves the
-  integer attention recipe (shifted softmax over Q5.11 scores) at toy
-  size; generalising its emitter to `attn(64, 32)` is the next stage.
-- **Fitting a real device.** The board lesson from sel2rtl (F26): a
-  naive emit wants hundreds of multipliers where the ECP5 has 28, so
-  every stage here is generated in the one-MAC-per-cycle style from
-  the start.
-
-CI runs all three scripts on every push (the `synth` job), cloning
-sel2rtl and simulating with Icarus.

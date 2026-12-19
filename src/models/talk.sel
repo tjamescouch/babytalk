@@ -17,6 +17,9 @@ out(dm, v) ? Wo[v, dm] = map(\x. Wo norm(x))
 
 net = embed(V, 64) >> posenc(L, 64) >> attn(64, 32) >> ffn(64, 128) >> out(64, V)
 
+attn_map(Wq, Wk, xs) = A
+  where A[i, j] = %[j; sqrt(32)] (M[i, j] - (Wq xs[i]) . (Wk xs[j]))
+
 talk = @ E[(x, y) ~ Dtr] +[i] xent(net(x)[i], y[i]) / L
 talk via adam(0.01, 4000) batch 64
 

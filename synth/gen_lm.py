@@ -213,6 +213,7 @@ module talk_lm(
   wire signed [31:0] lnw = (kk >= -32'sd10) ? (prod_ln >>> (kk + 32'sd10))
                                             : (prod_ln <<< (0 - kk - 32'sd10));
   wire signed [31:0] prod_o = wmem[WOb + r * {DM} + c] * c2v[c];
+  wire signed [31:0] numr = numv[r];
   wire lfsr_bit = lfsr[0] ^ lfsr[2] ^ lfsr[3] ^ lfsr[5];
   wire [15:0] lfsr_n = {{lfsr_bit, lfsr[15:1]}};
   wire signed [31:0] gum = (glut[lfsr_n[15:8]] * TEMPQ) >>> {FRAC};
@@ -292,8 +293,8 @@ module talk_lm(
           end
         end
         5'd8: begin                                 // divider load
-          dneg <= numv[r][31];
-          dmag <= numv[r][31] ? (~numv[r] + 1) : numv[r];
+          dneg <= numr[31];
+          dmag <= numr[31] ? (~numr + 1) : numr;
           dq <= 0; drem <= 0; dbit <= 6'd32;
           state <= 5'd21;
         end

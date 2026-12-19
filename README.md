@@ -72,6 +72,15 @@ verdict. It is drawn by [sellab](https://github.com/tjamescouch/sellab)
 replaying [`transcripts/parrot.txt`](transcripts/parrot.txt), three
 lines of text; CI replays it too.
 
+<img src="figures/attn.png" width="860" alt="talk's 16x16 causal attention matrix on held-out 'Once upon a time', paired with its next-character belief distribution placing 76.9% probability on the true held-out continuation ','">
+
+Exposing the soft selection inside `attn(64, 32)` as `attn_map(Wq, Wk, xs)`
+in [`src/models/talk.sel`](src/models/talk.sel) shows what the third rung
+actually routes on an untouched held-out window (`"Once upon a time"`):
+strictly lower-triangular causal weights where query `'e'` attends back
+across `"time"` and phrase boundaries to place **76.9%** mass on the
+true held-out continuation `','`.
+
 ## Run it
 
 ```sh
@@ -86,7 +95,8 @@ sel compile src/corpus.sel src/models/talk.sel -o talk.py
 
 - the ladder's ordering: CI re-trains all three models and gates on
   both gaps being positive, numbers parsed from `sel run --show-all`;
-- the figure: CI replays the sellab transcript and requires the png;
+- the figures: CI replays the sellab transcript and renders the
+  attention and simulator waveform traces;
 - the table above is pasted from the last local run; the losses CI
   measures drift slightly with hardware and seeds, the ordering may not.
 
@@ -99,27 +109,30 @@ redistributed under
 [CDLA-Sharing-1.0](https://cdla.dev/sharing-1-0/). Everything else in
 this repository is MIT.
 
-## Where this goes
+## On silicon
 
-- **babble** — sampling from `talk` in-language needs a categorical
-  draw family in sel; when it lands, the generated text joins this page.
-- **the attention map** — exposing the trained head's weights on a
-  held-out window as a drawable definition.
-- **silicon** — underway in [`synth/`](synth/): Q5.11 carries the
-  model at 99.8% next-char agreement, and the prediction head already
-  runs as generated Verilog — bit-exact in Icarus, argmax-exact in
-  owaveform, with the waveform figure drawn from the simulator's own
-  change lists — through
-  [sel2rtl](https://github.com/tjamescouch/sel2rtl) →
-  [owaveform](https://github.com/tjamescouch/owaveform). The attention
-  block is the next stage. And the parrot is on silicon **both ways**:
-  a post-trained chip with SEL's table baked in, and a pre-trained one
-  whose circuit IS the training rule — one BRAM increment per
-  character — which starts empty, catches the baked chip inside a
-  thousand characters, and finishes within half a point of it on
-  held-out text (ahead, on the last local run: 30.3% vs 29.8%; CI
-  gates the gap at two points), every learning-curve point bit-exact
-  in two simulators.
+In [`synth/`](synth/), the whole 34,112-weight transformer (`talk_lm.v`)
+runs as all-32-bit Q5.11 Verilog — embed + positional encoding, causal
+attention with LUT softmax and a 32-step restoring divider, ReLU FFN,
+exact variance + one-step Newton `rsqrt` LayerNorm, output head, and a
+16-bit LFSR Gumbel-max sampler feeding each sampled character back into
+the sliding 16-character window. Across **40 autoregressive characters**
+(`5,037,803` clock cycles, `50,378,035` simulation units), three
+independent referees agree **byte for byte**: the integer reference
+(`qref.py`), Icarus Verilog, and
+[owaveform](https://github.com/tjamescouch/owaveform) (`sim_lm.mjs`).
+
+<img src="figures/wave_lm.png" width="860" alt="The full 34,112-weight Q5.11 storyteller talk_lm.v simulated in owaveform across 40 autoregressive characters (50.4M sim units), matching qref.py and Icarus byte for byte, with a zoomed view inside character 1's 21-state FSM pass">
+
+And the parrot is on silicon **both ways** through
+[sel2rtl](https://github.com/tjamescouch/sel2rtl) →
+[owaveform](https://github.com/tjamescouch/owaveform): a post-trained
+chip with SEL's table baked in, and a pre-trained one whose circuit IS
+the training rule — one BRAM increment per character — which starts
+empty, catches the baked chip inside a thousand characters, and
+finishes within half a point of it on held-out text (ahead, on the last
+local run: 30.3% vs 29.8%; CI gates the gap at two points), every
+learning-curve point bit-exact in two simulators.
 
 <img src="figures/parrot_chip.png" width="860" alt="Two parrot chips: the pre-trained learner's cumulative accuracy climbing from 20% to ride the post-trained chip's line within a thousand streamed characters -- every point verified bit for bit against the integer reference">
 
