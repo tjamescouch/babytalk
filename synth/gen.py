@@ -20,7 +20,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE / "out"
 
 sel2rtl_dir = pathlib.Path(os.environ.get("SEL2RTL", HERE.parent.parent / "sel2rtl"))
-if not (sel2rtl_dir / "src" / "sel2rtl.py").exists():
+if not (sel2rtl_dir / "src" / "sel2rtl" / "__init__.py").exists():
     sys.exit(f"sel2rtl not found at {sel2rtl_dir}; set SEL2RTL=/path/to/sel2rtl")
 sys.path.insert(0, str(sel2rtl_dir / "src"))
 
