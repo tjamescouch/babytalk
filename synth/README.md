@@ -2,16 +2,16 @@
 
 Scripts that take `talk` — the ladder's transformer — all the way to
 self-babbling Verilog, teacher-distilled Q5.11 ROMs, and Lattice ECP5
-synthesis audits, one verified stage at a time. The Stage 1 emitter
-lives in [sel2rtl](https://github.com/tjamescouch/sel2rtl); this folder
+synthesis audits, one verified stage at a time. Stage 1 is compiled
+from SEL by [sel2rtl](https://github.com/tjamescouch/sel2rtl); this folder
 holds export, quantisation feasibility, full-model integer reference,
 RTL generation, teacher-to-silicon distillation, ECP5 resource audits,
 and three-way verification (`qref.py == Icarus == owaveform`).
 
 ```sh
 python synth/export.py                     # Stage 0: train, export, verify, measure Q5.11
-SEL2RTL=~/dev/sel2rtl python synth/gen.py  # Stage 1: emit talk_head.v + testbench
-python synth/verify.py                     # Stage 1: Icarus == reference, bit for bit
+SEL2RTL=~/dev/sel2rtl python synth/gen.py  # Stage 1: compile head.sel to talk_head.v + testbench
+python synth/verify.py                     # Stage 1: Icarus == reference == numpy, bit for bit
 python synth/qref.py                       # Stage 2: all-integer transformer + Gumbel-max
 cd synth && python gen_lm.py && cd ..      # Stage 3: emit 34,112-weight talk_lm.v + hex ROMs
 cd ../owaveform/tools/bench && node_modules/.bin/tsx ../../../babytalk/synth/sim.mjs
@@ -38,12 +38,14 @@ python synth/render_parrot.py              # the learning-curve figure
   `1.7e-14`). Quantising every weight to **Q5.11** yields **99.8%
   agreement** over 64 held-out windows.
 - **Stage 1 — the prediction head** (`gen.py` + `verify.py` +
-  `sim.mjs` + `render.py`): the 65×64 output matvec plus a hardware
-  argmax, as a sequential fixed-point MAC engine (one multiply per
-  cycle). Icarus reproduces the reference integer logits **bit for bit**
-  on 8 held-out probes, and
+  `sim.mjs` + `render.py`): the 65×64 output matvec plus the character
+  it picks, written in SEL as [`head.sel`](head.sel) (two lines) and
+  compiled by sel2rtl: one answer per clock, in a 22-bit Q.11 word proved
+  never to overflow for any layernormed input.
+  Icarus reproduces sel2rtl's integer logits **bit for bit** on 8
+  held-out probes, numpy confirms them independently, and
   [owaveform](https://github.com/tjamescouch/owaveform) agrees on every
-  argmax (`wave_head.png`).
+  pick (`wave_head.png`).
 - **Stage 2 — the integer transformer & sampler** (`qref.py`): the
   entire causal block in 32-bit signed integers — Q5.11 activations,
   clamp rails that statically prove every MAC product fits `< 2^31`

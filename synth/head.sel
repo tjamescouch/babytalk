@@ -1,0 +1,5 @@
+-- talk's prediction head: 65 logits from the normalised hidden state, then
+-- the character they pick. gen.py passes the trained weights in.
+
+head(x) = concat(y, [top(y)])
+  where y = Wo x

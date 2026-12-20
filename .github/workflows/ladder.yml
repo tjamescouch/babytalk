@@ -38,7 +38,7 @@ jobs:
       - name: install the toolchain
         run: |
           sudo apt-get update && sudo apt-get install -y iverilog
-          pip install "jax[cpu]" numpy
+          pip install "jax[cpu]" numpy z3-solver
           pip install git+https://github.com/tjamescouch/sel
           git clone --depth 1 https://github.com/tjamescouch/sel2rtl ../sel2rtl
       - name: "stage 0: export, independent forward, Q5.11 feasibility"
