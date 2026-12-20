@@ -84,7 +84,7 @@ true held-out continuation `','`.
 ## Run it
 
 ```sh
-pip install git+https://github.com/tjamescouch/sel
+pip install selection-calculus         # or: pip install git+https://github.com/tjamescouch/sel
 sel run src/corpus.sel src/models/*.sel src/ladder.sel --show-all
                                        # the whole ladder, ~35 s on a laptop
 sel compile src/corpus.sel src/models/talk.sel -o talk.py

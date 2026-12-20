@@ -10,7 +10,7 @@ and three-way verification (`qref.py == Icarus == owaveform`).
 
 ```sh
 python synth/export.py                     # Stage 0: train, export, verify, measure Q5.11
-SEL2RTL=~/dev/sel2rtl python synth/gen.py  # Stage 1: compile head.sel to talk_head.v + testbench
+SEL2RTL=../sel2rtl python synth/gen.py     # Stage 1: compile head.sel to talk_head.v + testbench
 python synth/verify.py                     # Stage 1: Icarus == reference == numpy, bit for bit
 python synth/qref.py                       # Stage 2: all-integer transformer + Gumbel-max
 cd synth && python gen_lm.py && cd ..      # Stage 3: emit 34,112-weight talk_lm.v + hex ROMs
@@ -76,7 +76,7 @@ python synth/render_parrot.py              # the learning-curve figure
   `talk_lm.v`** passes Icarus's 40-character autoregressive story test
   **byte for byte**.
 - **Stage 5 — Lattice ECP5 FPGA synthesis audit** (`ecp5_audit.py` +
-  `ecp5_owaveform.mjs`, Yosys `0.72` `synth_ecp5`):
+  `ecp5_owaveform.mjs`, Yosys `synth_ecp5`, measured on Yosys `0.72`):
 
 | Module | Verilog file | `LUT4` | `TRELLIS_FF` | `MULT18X18D` (DSP) | RAM / ROM mapping & physical ECP5 board note |
 | --- | --- | ---: | ---: | ---: | --- |
