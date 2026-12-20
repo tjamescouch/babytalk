@@ -1,0 +1,8 @@
+{
+ "name": "talk_head",
+ "eval": {"expr": "head(x)", "output": "y"},
+ "streams": [{"name": "x", "size": 64}],
+ "format": {"width": 22, "fraction": 11},
+ "float_check": {"call": "head(x)", "max_error": 0.02},
+ "formal": {"bounds": {"x": [-8.0, 8.0]}}
+}

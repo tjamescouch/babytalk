@@ -1,4 +1,4 @@
-"""The waveform figure: the generated head simulated in owaveform, the
+"""The waveform figure: the compiled head simulated in owaveform, the
 chip picking next characters. Draws real change lists (sim.mjs dumps
 them), not an illustration.
 
@@ -50,9 +50,9 @@ fig.patch.set_facecolor(BG)
 ax = fig.add_axes([0.085, 0.10, 0.895, 0.74])
 ax.set_facecolor(PANEL)
 
-names = [("start", C0, False), ("done", C1, False),
+names = [("clk", C0, False), ("check", C1, False),
          ("pred", FG, False), ("y57", WAVE, True), ("y59", DIM, True)]
-labels = {"pred": "pred (char index)", "y57": "logit 't'", "y59": "logit 'w'"}
+labels = {"check": "answer #", "pred": "pred (char index)", "y57": "logit 't'", "y59": "logit 'w'"}
 for row, (name, col, sg) in enumerate(names):
     y = (len(names) - 1 - row) * 1.25
     ts, vs = steps(name, signed=sg)
@@ -60,12 +60,11 @@ for row, (name, col, sg) in enumerate(names):
     ax.text(-0.012 * trace["endTime"], y + 0.3, labels.get(name, name),
             ha="right", va="center", fontsize=9.5, color=FG)
 
-# annotate each done pulse with the character the chip picked
+# annotate each answer the testbench checks with the character picked
 pred_ts, pred_vs = steps("pred")
-done_ch = trace["changes"]["done"]
 sample = 0
-for t, v, *_ in done_ch:
-    if v != 1 or sample >= len(ref["argmax"]):
+for t, v, *_ in trace["changes"]["check"]:
+    if sample >= len(ref["argmax"]):
         continue
     idx = int(pred_vs[np.searchsorted(pred_ts, t, side="right") - 1])
     ch = chars[idx]
@@ -81,13 +80,13 @@ for t, v, *_ in done_ch:
 ax.set_xlim(-0.11 * trace["endTime"], trace["endTime"] * 1.035)
 ax.set_ylim(-0.4, len(names) * 1.25 + 1.3)
 ax.set_yticks([])
-ax.set_xlabel("time  [sim units; one MAC per cycle]", fontsize=9, color=DIM)
+ax.set_xlabel("time  [sim units; one answer per clock]", fontsize=9, color=DIM)
 ax.tick_params(labelsize=8)
 
 fig.text(0.5, 0.955, "the chip picks the next character", ha="center",
          fontsize=14, color=FG, fontweight="bold")
 fig.text(0.5, 0.895,
-         "talk's prediction head as generated Verilog, simulated in owaveform -- "
+         "talk's prediction head compiled from SEL, simulated in owaveform -- "
          "8 held-out contexts, every pred equals the float model's argmax",
          ha="center", fontsize=9.5, color=DIM)
 
