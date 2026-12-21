@@ -1,0 +1,7 @@
+-- the parrot that learns: its objective, one letter pair at a time (c came,
+-- then y). This is src/models/parrot.sel's cross-entropy per sample, with
+-- the table turned so a previous letter picks a column. sel2rtl derives the
+-- learning rule from it; nobody writes the update.
+
+loss = @[B: [65, 65]] E (xent(B onehot(c, 65), y))
+loss via exact

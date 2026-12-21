@@ -41,7 +41,7 @@ for (const kind of ['post', 'pre']) {
   );
 
   if (kind === 'pre') {
-    const keep = ['clk', 'rst', 'pred', 'ph', 'cur', 'best', 'bestj'];
+    const keep = ['clk', 'rst', 'start', 'done', 'pred'];
     const trace = Object.fromEntries(keep.map((k) => [k, sim.changes.get(k) ?? []]));
     fs.writeFileSync(
       path.join(out, 'parrot_trace.json'),

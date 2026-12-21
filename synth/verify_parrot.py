@@ -4,6 +4,11 @@ curve and the final counts -- to equal the integer reference bit for
 bit. Then the claim the pair exists to make: the chip that learned on
 the stream lands within a point of the chip that was born knowing.
 
+Both chips are compiled by sel2rtl, whose own benches run first: each
+chip against sel2rtl's integer model of the SEL it came from, bit for
+bit -- every letter for the chip born knowing; for the learner its
+first steps and then every entry of its memory.
+
     python synth/verify_parrot.py        # after gen_parrot.py; needs iverilog
 """
 import json
@@ -23,7 +28,25 @@ def run(kind):
                           check=True, capture_output=True, text=True).stdout
 
 
+def compiled(kind):
+    """sel2rtl's own bench: the chip against the integers of its SEL."""
+    b = OUT / "parrot_build"
+    subprocess.run(["iverilog", "-o", str(b / f"parrot_{kind}.vvp"),
+                    str(b / f"parrot_{kind}.v"),
+                    str(b / f"parrot_{kind}_tb.v")], check=True)
+    sim = subprocess.run(["vvp", str(b / f"parrot_{kind}.vvp")],
+                         check=True, capture_output=True, text=True).stdout
+    m = re.search(r"^RTL OK: (\d+) steps bit-exact$", sim, re.M)
+    assert m, f"{kind}: sel2rtl's bench did not pass:\n" + sim[-500:]
+    assert (OUT / f"parrot_{kind}.v").read_bytes() == \
+        (b / f"parrot_{kind}.v").read_bytes()
+    print(f"parrot_{kind}: the chip is sel2rtl's build, bit-exact against "
+          f"the integers of its SEL over {m.group(1)} steps")
+
+
 def main():
+    for kind in ("post", "pre"):
+        compiled(kind)
     ref = json.loads((OUT / "parrot_ref.json").read_text())
     evals = ref["eval_full"]
     acc = {}

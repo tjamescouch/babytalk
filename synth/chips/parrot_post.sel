@@ -1,0 +1,4 @@
+-- the parrot born knowing: the trained table Bt, one column per previous
+-- letter, and the letter it ranks highest after c
+
+pred(c) = [top(Bt onehot(c[0], 65))]
