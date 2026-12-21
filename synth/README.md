@@ -81,7 +81,7 @@ python synth/render_parrot.py              # the learning-curve figure
 | Module | Verilog file | `LUT4` | `TRELLIS_FF` | `MULT18X18D` (DSP) | RAM / ROM mapping & physical ECP5 board note |
 | --- | --- | ---: | ---: | ---: | --- |
 | `parrot_post` | `parrot_post.v` | 1,788 | 13 | 0 | Compiled by sel2rtl; the table is logic. Fits `LFE5U-25F` / `45F` / `85F` (`7.4%` of `25F` LUTs) |
-| `parrot_pre` | `parrot_pre.v` | 362 | 228 | 2 | Compiled by sel2rtl; `15` `DP16KD` block RAMs (`27%` of `25F`'s 56) hold the table and the step's memory; `1.5%` of `25F` LUTs |
+| `parrot_pre` | `parrot_pre.v` | 362 | 227 | 2 | Compiled by sel2rtl; `15` `DP16KD` block RAMs (`27%` of `25F`'s 56) hold the table and the step's memory; `1.5%` of `25F` LUTs |
 | `mlp_seq` | `talk_head.v` | — | 6 | 4 | `4` DSPs (`14%` of `25F`); `wmem` async read wire + 65-port `buf_a` load need 1-cycle sync BRAM port |
 | `talk_lm` | `talk_lm.v` | — | 44 | **26** | **`26` DSPs fit `LFE5U-25F` (`28`), `45F` (`72`), `85F` (`156`)**; muxing the 9 state-exclusive `prod_*` wires onto one shared `32x32` multiplier drops DSPs from `26` → `4`, and wrapping `wmem` (`34,112` Q5.11 weights) in a 1-cycle synchronous 16-bit read maps weights to `34` `DP16KD` BRAMs (inside `LFE5U-25F`'s `56` `DP16KD` budget) |
 
@@ -106,7 +106,7 @@ gets both, and sel2rtl compiles both from the SEL in `synth/chips/`
   compiled. The file holds the objective and `via exact`; sel2rtl
   derives the rule. A bigram's cross-entropy argmin is won by the
   empirical transition counts, so the whole learning rule is **one
-  block-RAM increment per character**, 144 clocks a letter with the
+  block-RAM increment per character**, 80 clocks a letter with the
   65-entry pick. The
   chip starts from zeros and learns the corpus's spelling as it
   streams; by about a thousand characters its predictions ride the
