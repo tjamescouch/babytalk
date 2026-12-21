@@ -1,0 +1,9 @@
+{
+  "harnesses": {
+    "synth/distill_taught.py": "writes only the Stage 4 testbench and weight file; the design is gen_lm.py's"
+  },
+  "burn_down": {
+    "synth/gen_lm.py": "the Stage 3 storyteller, hand-written Verilog",
+    "synth/gen_parrot.py": "the parrot pair, hand-written Verilog"
+  }
+}
