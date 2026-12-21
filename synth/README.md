@@ -80,8 +80,8 @@ python synth/render_parrot.py              # the learning-curve figure
 
 | Module | Verilog file | `LUT4` | `TRELLIS_FF` | `MULT18X18D` (DSP) | RAM / ROM mapping & physical ECP5 board note |
 | --- | --- | ---: | ---: | ---: | --- |
-| `parrot_post` | `parrot_post.v` | 3,884 | 49 | 1 | Fits `LFE5U-25F` / `45F` / `85F` out of the box (`16.0%` of `25F` LUTs) |
-| `parrot_pre` | `parrot_pre.v` | 8,606 | 58 | 2 | `2,120` `TRELLIS_DPR16X4` LUTRAM; fits `LFE5U-25F` / `45F` / `85F` (`35.4%` of `25F` LUTs) |
+| `parrot_post` | `parrot_post.v` | 1,788 | 13 | 0 | Compiled by sel2rtl; the table is logic. Fits `LFE5U-25F` / `45F` / `85F` (`7.4%` of `25F` LUTs) |
+| `parrot_pre` | `parrot_pre.v` | 362 | 228 | 2 | Compiled by sel2rtl; `15` `DP16KD` block RAMs (`27%` of `25F`'s 56) hold the table and the step's memory; `1.5%` of `25F` LUTs |
 | `mlp_seq` | `talk_head.v` | — | 6 | 4 | `4` DSPs (`14%` of `25F`); `wmem` async read wire + 65-port `buf_a` load need 1-cycle sync BRAM port |
 | `talk_lm` | `talk_lm.v` | — | 44 | **26** | **`26` DSPs fit `LFE5U-25F` (`28`), `45F` (`72`), `85F` (`156`)**; muxing the 9 state-exclusive `prod_*` wires onto one shared `32x32` multiplier drops DSPs from `26` → `4`, and wrapping `wmem` (`34,112` Q5.11 weights) in a 1-cycle synchronous 16-bit read maps weights to `34` `DP16KD` BRAMs (inside `LFE5U-25F`'s `56` `DP16KD` budget) |
 
@@ -94,14 +94,20 @@ python synth/render_parrot.py              # the learning-curve figure
 sel2rtl compiles two ways: **after** training (the solved weights baked
 into the datapath) or **before** it (the training rule itself becomes
 the circuit, and the chip keeps learning). The ladder's middle rung
-gets both (`gen_parrot.py`):
+gets both, and sel2rtl compiles both from the SEL in `synth/chips/`
+(`gen_parrot.py` trains, calls sel2rtl, and writes only testbenches):
 
-- **`parrot_post.v`** -- SEL trains the letter-transition table, the
-  rows are shifted and quantized (argmax-invariant, asserted), and the
-  chip scans a 65-entry ROM row per character to pick the next letter.
-- **`parrot_pre.v`** -- the training is compiled. A bigram's
-  cross-entropy argmin is won by the empirical transition counts, so
-  the whole learning rule is **one BRAM increment per character**. The
+- **`parrot_post.v`**, from `chips/parrot_post.sel` -- SEL trains the
+  letter-transition table, the rows are shifted and quantized
+  (argmax-invariant, asserted), and the table is a constant of a
+  one-line program, `pred(c) = [top(Bt onehot(c[0], 65))]`. The chip
+  reads one column per character and picks the next letter.
+- **`parrot_pre.v`**, from `chips/parrot_pre.sel` -- the training is
+  compiled. The file holds the objective and `via exact`; sel2rtl
+  derives the rule. A bigram's cross-entropy argmin is won by the
+  empirical transition counts, so the whole learning rule is **one
+  block-RAM increment per character**, 144 clocks a letter with the
+  65-entry pick. The
   chip starts from zeros and learns the corpus's spelling as it
   streams; by about a thousand characters its predictions ride the
   baked chip's line. On 4,096 held-out characters the last local run
@@ -110,9 +116,10 @@ gets both (`gen_parrot.py`):
   it. CI retrains on every push and gates the gap at two points; the
   exact figures drift with the training seed, the proximity may not.
 
-Both chips share one datapath shape -- a 65-cycle row scan, one memory
-read per cycle, the style that fits a small FPGA -- and three referees:
-the integer reference in `gen_parrot.py` predicts every number, Icarus
+Four referees: sel2rtl's own benches hold each chip to the integers of
+its SEL (every letter for the baked chip; the learner's first 256
+steps and then every entry of its memory); the integer reference in
+`gen_parrot.py` predicts every number, Icarus
 (`verify_parrot.py`) must reproduce all 415 learning-curve points and
 both final counts **bit for bit** over the full 53,248-character
 stream, and owaveform (`sim_parrot.mjs`) must do the same on the short

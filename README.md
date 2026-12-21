@@ -132,8 +132,8 @@ float64 and Q5.11 (`97.0%` integer-datapath top-1 agreement, zero
 saturation rails triggered), and its exported `taught_lm_w.hex` runs on
 **unmodified `talk_lm.v`** byte-for-byte against `qref.py`. Synthesising
 all four RTL designs against Lattice ECP5 in Yosys (`synth/ecp5_audit.py`)
-places `parrot_post.v` (`3,884` `LUT4`, `1` `MULT18X18D`) and
-`parrot_pre.v` (`8,606` `LUT4`, `2` `MULT18X18D`) straight onto an
+places `parrot_post.v` (`1,788` `LUT4`) and
+`parrot_pre.v` (`362` `LUT4`, `2` `MULT18X18D`, `15` block RAMs) straight onto an
 `LFE5U-25F`, while `talk_lm.v`'s arithmetic datapath maps to **`26`
 `MULT18X18D` DSP slices** (inside `LFE5U-25F`'s 28-DSP ceiling, and
 reducible to `4` DSPs by sharing the active state's multiplier).

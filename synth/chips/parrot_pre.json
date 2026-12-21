@@ -1,0 +1,8 @@
+{
+ "name": "parrot_pre",
+ "function": "f",
+ "streams": ["c", "y"],
+ "format": {"width": 18, "fraction": 2},
+ "schedule": {"multipliers": 1, "dividers": 1, "tables": ["n"]},
+ "float_check": {"call": "f(c, y)", "register": "pred", "max_error": 1e-09}
+}

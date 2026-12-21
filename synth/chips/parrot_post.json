@@ -1,0 +1,7 @@
+{
+ "name": "parrot_post",
+ "eval": {"expr": "pred(c)", "output": "p"},
+ "streams": [{"name": "c", "size": 1}],
+ "format": {"width": 24, "fraction": 11},
+ "float_check": {"call": "pred(c)", "max_error": 1e-09}
+}
