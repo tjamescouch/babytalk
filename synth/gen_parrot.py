@@ -141,12 +141,8 @@ def build_pre(stream):
     from sel2rtl import slice as sl
     sc = json.loads((CHIPS / "parrot_pre.json").read_text())
     src = derive.derive_sgd((CHIPS / "parrot_pre.sel").read_text(),
-                            ["c", "y"], REFEREED, "f")
-    head = "f(c, y) = n\n"
-    assert src.count(head) == 1, src
-    src = src.replace(head, "f(c, y) = pred\n") + (
-        f"        pred[t: 0..N] = 0.0 * pred[t-1] + "
-        f"top(n[t-1] onehot(c[t-1], {V}))\n        pred[0] = 0\n")
+                            ["c", "y"], REFEREED, "f",
+                            output=("pred", f"top(B onehot(c, {V}))"))
     BUILD.mkdir(parents=True, exist_ok=True)
     (BUILD / "parrot_pre.sel").write_text(src)
     data = {"c": [float(x) for x in stream[:REFEREED]],
