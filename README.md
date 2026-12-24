@@ -81,6 +81,19 @@ strictly lower-triangular causal weights where query `'e'` attends back
 across `"time"` and phrase boundaries to place **76.9%** mass on the
 true held-out continuation `','`.
 
+## Scaled up: bigbabytalk
+
+[bigbabytalk](https://github.com/tjamescouch/bigbabytalk) is the same
+idea taken further. babytalk is the small end: one attention layer,
+sixteen characters of context, 255 KB of stories, trained on a laptop
+CPU in seconds, and small enough to put on silicon. bigbabytalk keeps
+the model a single `@` on one page of sel, with the same `embed`,
+`posenc`, `ffn` and `out` and the same soft-selection attention, and
+grows everything around it: stacked multi-head blocks, the full 2.23 GB
+TinyStories corpus, and training on Apple Silicon GPUs through
+[sel2metal](https://github.com/tjamescouch/sel2metal). Start here to
+read the model; go there to see how far it scales.
+
 ## Run it
 
 ```sh
