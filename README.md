@@ -7,6 +7,8 @@ a selection; training is what `@` means.
 
 **[Live WebGPU `@` Workbench → `tjamescouch.github.io/babytalk`](https://tjamescouch.github.io/babytalk/)** — train or scrub `mumble`, `parrot`, `talk`, and silicon-distilled `taught` directly in the browser on `sel2metal`-emitted WebGPU WGSL forward + symbolic VJP + Adam shaders (with automatic `Float32Array` CPU fallback).
 
+<img src="viewer/hero.png" width="880" alt="babytalk zero-backend WebGPU @ Workbench: verbatim talk.sel soft-selection transformer source, phosphor held-out loss ladder (mumble -> parrot -> talk -> taught), 16x16 causal attention matrix on 'Once upon a time', and live autoregressive story sampler">
+
 ```math
 \hat\theta \;=\; \arg\min_{\theta}\ \mathbb{E}_{(x,\,y) \sim D_{\mathrm{tr}}}\ \frac{1}{L}\sum_{i} \mathrm{xent}\big(\mathrm{net}_\theta(x)_i,\; y_i\big)
 ```
