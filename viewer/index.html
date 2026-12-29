@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>babytalk — Pure Selection Calculus (@) WebGPU Transformer Workbench</title>
+<meta name="description" content="Zero-backend in-browser WebGPU transformer trainer and phosphor scope: mumble, parrot, talk, and Q5.11 silicon-distilled taught defined as pure Selection Calculus argmin (@) expressions over a 255 KB TinyStories corpus.">
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#000;color:#e5e5e5;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;overflow:hidden}
+#app{display:grid;grid-template-rows:42px minmax(0,1fr) 24px;height:100vh;height:100dvh;background:#000}
+header{display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid #1d1d20;background:#000;overflow-x:auto;scrollbar-width:none}
+.brand{font-weight:700;letter-spacing:1.8px;color:#fff;font-size:12.5px;white-space:nowrap;display:flex;align-items:center;gap:6px}
+.brand span{color:#666;font-weight:400}
+.sep{width:1px;height:16px;background:#222;flex:none}
+.rung-group{display:inline-flex;gap:4px;align-items:center}
+select,button,input[type="text"]{background:#080809;color:#d4d4d8;border:1px solid #2a2a2e;padding:3px 9px;font:inherit;border-radius:2px;white-space:nowrap}
+button,select{cursor:pointer}
+select:hover,button:hover{border-color:#888;color:#fff}
+button.primary{background:#fff;color:#000;border-color:#fff;font-weight:700}
+button.primary:hover{background:#d4d4d8;border-color:#d4d4d8;color:#000}
+button[aria-selected="true"],button[aria-pressed="true"],button.active{border-color:#fff;color:#fff;background:#18181b}
+:focus-visible{outline:2px solid #fff;outline-offset:1px}
+.scrub-wrap{display:inline-flex;align-items:center;gap:7px;color:#9a9aa2;font-size:11px;white-space:nowrap}
+.scrub-wrap b{color:#fff;font-variant-numeric:tabular-nums;min-width:52px;display:inline-block}
+input[type="range"]{accent-color:#fff;cursor:pointer;height:14px;background:transparent}
+#scrubSlider{width:130px}
+.header-right{margin-left:auto;display:flex;align-items:center;gap:8px;white-space:nowrap}
+.badge{padding:2px 7px;border:1px solid #333;border-radius:2px;font-size:10.5px;letter-spacing:.4px;color:#ccc;background:#09090b}
+.badge.gpu{border-color:#fff;color:#fff}
+.badge.cpu{border-color:#666;color:#aaa}
+#settingsPopover{position:fixed;top:44px;right:12px;z-index:20;background:#060607;border:1px solid #3a3a40;border-radius:3px;padding:10px 12px;width:270px;display:none;box-shadow:0 12px 32px rgba(0,0,0,.92)}
+#settingsPopover.open{display:block}
+.set-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:11px;color:#b4b4bb}
+.set-row:last-child{margin-bottom:0}
+.set-row label{color:#9a9aa2}
+
+main{display:grid;grid-template-columns:minmax(350px,33vw) minmax(0,1fr);min-height:0}
+#left{display:grid;grid-template-rows:28px minmax(0,1fr) auto;border-right:1px solid #1d1d20;min-height:0;background:#020203}
+.pane-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 11px;border-bottom:1px solid #18181b;background:#050506;color:#8e8e96;font-size:10.5px;letter-spacing:.7px;white-space:nowrap;overflow-x:auto;scrollbar-width:none}
+.pane-bar b{color:#fff;font-weight:600}
+#selCodeWrap{overflow:auto;padding:10px 0;min-height:0;background:#010102}
+.code-file-hdr{padding:4px 13px 2px;color:#686870;font-size:10px;letter-spacing:.6px;text-transform:uppercase}
+.sel-line{display:grid;grid-template-columns:28px minmax(0,1fr);padding:1.5px 12px 1.5px 6px;white-space:pre;font-size:11.5px;line-height:1.55;color:#d8d8de;border-left:2px solid transparent;cursor:pointer}
+.sel-line:hover,.sel-line.hl{background:#121215;border-left-color:#fff;color:#fff}
+.sel-line .ln{color:#4d4d55;text-align:right;padding-right:9px;user-select:none;font-variant-numeric:tabular-nums}
+.sel-line .cm{color:#6e6e77}
+.sel-line .op{color:#fff;font-weight:700}
+
+#ladderCard{border-top:1px solid #1d1d20;padding:9px 12px;background:#040405;font-size:11px}
+.ladder-tbl{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.ladder-tbl th{text-align:left;color:#787880;font-weight:500;font-size:10px;letter-spacing:.5px;padding:2px 4px;border-bottom:1px solid #1c1c20}
+.ladder-tbl th.r,.ladder-tbl td.r{text-align:right}
+.ladder-tbl td{padding:3px 4px;border-bottom:1px solid #111114;color:#bebec6}
+.ladder-tbl tr[data-active="true"] td{color:#fff;background:#131317;font-weight:600}
+.gap-strip{display:flex;flex-wrap:wrap;gap:8px;margin-top:7px;padding-top:6px;border-top:1px solid #16161a;font-size:10.5px;color:#9a9aa2;font-variant-numeric:tabular-nums}
+.gap-pill{padding:2px 6px;border:1px solid #26262b;border-radius:2px;background:#08080a}
+.gap-pill.pos{border-color:#d4d4d8;color:#fff}
+
+#right{display:grid;grid-template-rows:minmax(185px,0.88fr) minmax(240px,1.12fr);min-height:0;min-width:0;background:#000}
+#scopePanel{display:grid;grid-template-rows:28px minmax(0,1fr);border-bottom:1px solid #1d1d20;min-height:0}
+.scope-stage{position:relative;min-height:0;margin:6px 8px;border:1px solid #242429;border-radius:4px;background:#000;overflow:hidden}
+.scope-stage::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0,rgba(255,255,255,.018) 1px,transparent 1px,transparent 3px)}
+#lossCanvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
+#lossReadout{position:absolute;top:7px;right:10px;background:rgba(0,0,0,.86);border:1px solid #2d2d33;padding:4px 8px;font-size:10.5px;color:#cfcfd6;pointer-events:none;font-variant-numeric:tabular-nums;border-radius:2px;line-height:1.45;white-space:pre}
+#lossTooltip{position:absolute;z-index:5;background:rgba(0,0,0,.94);border:1px solid #fff;padding:4px 7px;font-size:10.5px;color:#fff;pointer-events:none;display:none;white-space:pre;border-radius:2px;font-variant-numeric:tabular-nums}
+
+#lowerGrid{display:grid;grid-template-columns:minmax(290px,1.08fr) minmax(260px,0.92fr);min-height:0}
+#attnPanel{display:grid;grid-template-rows:28px 32px minmax(0,1fr);border-right:1px solid #1d1d20;min-height:0}
+.probe-bar{display:flex;align-items:center;gap:6px;padding:0 10px;border-bottom:1px solid #16161a;background:#030304;font-size:11px;overflow-x:auto;scrollbar-width:none}
+#probeInput{flex:1;min-width:130px;background:#000;color:#fff;border:1px solid #2e2e34;padding:2px 7px;letter-spacing:.4px}
+#probeWarn{color:#fff;background:#1f1f24;border:1px solid #777;padding:1px 6px;font-size:10px;border-radius:2px;display:none}
+#attnBody{display:grid;grid-template-columns:minmax(0,1fr) 152px;min-height:0;padding:6px 8px;gap:8px;align-items:stretch}
+#attnStage{position:relative;min-height:0;border:1px solid #242429;border-radius:4px;background:#000;overflow:hidden}
+#attnCanvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
+#attnTooltip{position:fixed;z-index:15;background:rgba(0,0,0,.95);border:1px solid #fff;padding:5px 8px;font-size:10.5px;color:#e5e5e5;pointer-events:none;display:none;white-space:pre;border-radius:2px;line-height:1.45;font-variant-numeric:tabular-nums}
+#beliefWrap{display:flex;flex-direction:column;border:1px solid #1f1f24;border-radius:4px;padding:6px 8px;background:#030304;min-height:0;overflow:auto}
+.belief-hdr{font-size:10px;color:#8e8e96;letter-spacing:.5px;margin-bottom:5px;text-transform:uppercase}
+.belief-row{display:grid;grid-template-columns:28px 1fr 38px;align-items:center;gap:5px;margin-bottom:4px;font-size:10.5px;font-variant-numeric:tabular-nums}
+.belief-ch{color:#fff;font-weight:700;background:#111114;border:1px solid #2a2a30;text-align:center;border-radius:2px;padding:0 2px}
+.belief-track{height:8px;background:#111114;border:1px solid #222228;position:relative;overflow:hidden}
+.belief-fill{height:100%;background:#fff}
+.belief-pct{text-align:right;color:#cfcfd6}
+
+#storyPanel{display:grid;grid-template-rows:28px 32px minmax(0,1fr) auto;min-height:0;background:#010102}
+#storyStream{padding:10px 12px;overflow:auto;min-height:0;font-size:12px;line-height:1.6;color:#e5e5e5;white-space:pre-wrap;word-break:break-word}
+#storyStream .tok-prompt{color:#8e8e96;border-bottom:1px dashed #444}
+#storyStream .tok-gen{color:#fff}
+#storyStream .tok-char[data-token]:hover{background:#fff;color:#000}
+#evolutionTray{border-top:1px solid #18181b;padding:7px 11px;background:#050506;max-height:130px;overflow:auto;font-size:10.5px}
+.evo-hdr{color:#787880;font-size:9.5px;letter-spacing:.6px;text-transform:uppercase;margin-bottom:4px;display:flex;justify-content:space-between}
+.evo-item{display:grid;grid-template-columns:72px minmax(0,1fr);gap:6px;padding:2px 0;border-bottom:1px solid #101013;color:#b4b4bc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.evo-item b{color:#fff;font-variant-numeric:tabular-nums}
+
+footer{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 12px;border-top:1px solid #1d1d20;background:#020203;color:#8a8a92;font-size:10.5px;white-space:nowrap;overflow:hidden}
+footer a{color:#d4d4d8;text-decoration:none;border-bottom:1px dotted #555}
+footer a:hover{color:#fff;border-bottom-color:#fff}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+@media (max-width:980px){
+  html,body{overflow:auto}
+  #app{height:auto;min-height:100vh;grid-template-rows:42px auto 24px}
+  main{grid-template-columns:1fr}
+  #left{border-right:0;border-bottom:1px solid #1d1d20;max-height:54vh}
+  #right{grid-template-rows:230px auto}
+  #lowerGrid{grid-template-columns:1fr}
+  #attnPanel{border-right:0;border-bottom:1px solid #1d1d20;height:320px}
+  #storyPanel{height:300px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand">BABY<span>/</span>TALK</div>
+    <div class="sep"></div>
+    <div class="rung-group" role="tablist" aria-label="Language model ladder rungs">
+      <button type="button" role="tab" data-rung="mumble" aria-selected="false" title="Rung 1: Unigram letter frequencies (65 params)">mumble</button>
+      <button type="button" role="tab" data-rung="parrot" aria-selected="false" title="Rung 2: Bigram transition table (4,225 params)">parrot</button>
+      <button type="button" role="tab" data-rung="talk" aria-selected="true" title="Rung 3: 15-line causal soft-selection transformer (34,112 params)">talk</button>
+      <button type="button" role="tab" data-rung="taught" aria-selected="false" title="Silicon Stage 4: Teacher-distilled 34,112-weight Q5.11 student">taught</button>
+    </div>
+    <div class="sep"></div>
+    <button type="button" id="trainBtn" class="primary" title="Run live symbolic VJP + Adam steps on Dtr in browser">TRAIN LIVE</button>
+    <button type="button" id="fromZeroBtn" title="Reset weights to step 0 random initialization and train live from ~4.17 nats/char">FROM STEP 0</button>
+    <button type="button" id="stepBtn" title="Execute 1 mini-batch symbolic VJP + Adam step">STEP</button>
+    <div class="scrub-wrap">
+      <label for="scrubSlider">CHECKPOINT</label>
+      <input type="range" id="scrubSlider" min="0" max="4000" step="1" value="4000" aria-label="Scrub pre-baked training checkpoints from step 0 to 4000">
+      <b id="stepReadout">4,000</b>
+    </div>
+    <div class="header-right">
+      <span id="rateBadge" class="badge" aria-live="polite">IDLE</span>
+      <span id="backendBadge" class="badge gpu" title="Active execution backend">PROBING GPU…</span>
+      <button type="button" id="settingsBtn" aria-expanded="false" aria-controls="settingsPopover" title="Backend &amp; optimizer settings">SETTINGS</button>
+    </div>
+  </header>
+
+  <div id="settingsPopover" role="dialog" aria-label="Trainer settings">
+    <div class="set-row">
+      <label for="backendSelect">Compute Engine</label>
+      <select id="backendSelect">
+        <option value="auto">Auto (WebGPU f32)</option>
+        <option value="cpu">CPU Float32Array</option>
+      </select>
+    </div>
+    <div class="set-row">
+      <label for="lrSelect">Adam Learning Rate</label>
+      <select id="lrSelect">
+        <option value="0.1">0.100 (mumble/parrot)</option>
+        <option value="0.02">0.020 (fast)</option>
+        <option value="0.01" selected>0.010 (talk canonical)</option>
+        <option value="0.005">0.005 (fine)</option>
+        <option value="0.002">0.002 (polish)</option>
+      </select>
+    </div>
+    <div class="set-row">
+      <label for="unitSelect">Loss Graticule</label>
+      <select id="unitSelect">
+        <option value="nats" selected>nats / char</option>
+        <option value="bits">bits / char</option>
+      </select>
+    </div>
+    <div class="set-row">
+      <label for="seedSelect">Story PRNG Seed</label>
+      <select id="seedSelect">
+        <option value="44257" selected>0xACE1 (Silicon RTL)</option>
+        <option value="1337">0x0539 (Story B)</option>
+        <option value="2026">0x07EA (Story C)</option>
+      </select>
+    </div>
+  </div>
+
+  <main>
+    <section id="left" aria-label="Verbatim Selection Calculus source and held-out ladder">
+      <div class="pane-bar">
+        <span>SOURCE · <b id="activeFileLabel">src/models/talk.sel</b></span>
+        <span>HOVER BLOCKS TO LINK PANELS</span>
+      </div>
+      <div id="selCodeWrap" role="region" aria-label="Verbatim .sel model program"></div>
+      <div id="ladderCard" aria-label="Held-out Dte loss ladder">
+        <table class="ladder-tbl">
+          <thead>
+            <tr><th>RUNG</th><th>PARAMETERS</th><th class="r">REF Dte</th><th class="r">ACTIVE</th></tr>
+          </thead>
+          <tbody>
+            <tr id="row-mumble" data-rung="mumble"><td>mumble</td><td>65</td><td class="r" id="ref-mumble">3.044</td><td class="r" id="cur-mumble">—</td></tr>
+            <tr id="row-parrot" data-rung="parrot"><td>parrot</td><td>4,225</td><td class="r" id="ref-parrot">2.295</td><td class="r" id="cur-parrot">—</td></tr>
+            <tr id="row-talk" data-rung="talk" data-active="true"><td>talk</td><td>34,112</td><td class="r" id="ref-talk">1.500</td><td class="r" id="cur-talk">—</td></tr>
+            <tr id="row-taught" data-rung="taught"><td>taught (Q5.11)</td><td>34,112</td><td class="r" id="ref-taught">1.430</td><td class="r" id="cur-taught">—</td></tr>
+          </tbody>
+        </table>
+        <div class="gap-strip">
+          <span id="gapContext" class="gap-pill pos">context_helps: +0.750</span>
+          <span id="gapAttn" class="gap-pill pos">attention_helps: +0.795</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="right" aria-label="Phosphor loss trace, causal attention matrix, and live story sampler">
+      <section id="scopePanel" aria-label="Phosphor loss curve">
+        <div class="pane-bar">
+          <span>OBJECTIVE · <b>@ E[(x, y) ~ Dtr] +[i] xent(net(x)[i], y[i]) / 16</b></span>
+          <span id="scopeMeta">Dtr 229,854 windows · Dte 25,540 isolated held-out windows</span>
+        </div>
+        <div class="scope-stage" data-panel=" objective ">
+          <canvas id="lossCanvas" tabindex="0" role="img" aria-label="Live training and held-out loss trace in nats per character"></canvas>
+          <div id="lossReadout">step 4,000 · Dte 1.500 nats/char</div>
+          <div id="lossTooltip"></div>
+        </div>
+      </section>
+
+      <div id="lowerGrid">
+        <section id="attnPanel" aria-label="Causal soft-selection attention matrix and next-character belief">
+          <div class="pane-bar">
+            <span id="matrixTitle" data-head="0">CAUSAL SOFT SELECTION · <b>%[j; √32] (M[i, j] − (Wq x_i)·(Wk x_j))</b></span>
+            <span id="matrixSub">16 × 16 · HEAD 0</span>
+          </div>
+          <div class="probe-bar">
+            <label for="probeInput">16-CHAR WINDOW</label>
+            <input type="text" id="probeInput" value="Once upon a time" maxlength="32" spellcheck="false" aria-label="16-character inspection window">
+            <select id="presetPrompt" aria-label="Held-out preset windows">
+              <option value="Once upon a time">Once upon a time</option>
+              <option value="Lily was a littl">Lily was a littl</option>
+              <option value="She wanted to pl">She wanted to pl</option>
+              <option value="The big dog ran ">The big dog ran </option>
+            </select>
+            <span id="probeWarn" role="status"></span>
+          </div>
+          <div id="attnBody">
+            <div id="attnStage" data-head="0">
+              <canvas id="attnCanvas" tabindex="0" role="img" aria-label="16 by 16 lower-triangular causal attention selection matrix"></canvas>
+            </div>
+            <div id="beliefWrap" aria-label="Top next-character probabilities">
+              <div class="belief-hdr" id="beliefHdr">NEXT CHAR P(y | x)</div>
+              <div id="beliefBars"></div>
+            </div>
+          </div>
+        </section>
+
+        <section id="storyPanel" aria-label="Live autoregressive story sampler">
+          <div class="pane-bar">
+            <span>STORY SAMPLER · <b>AUTOREGRESSIVE 16-CHAR SLIDING WINDOW</b></span>
+            <button type="button" id="resampleBtn" style="padding:1px 7px;font-size:10px">RESAMPLE</button>
+          </div>
+          <div class="probe-bar">
+            <label for="tempSlider">TEMP</label>
+            <input type="range" id="tempSlider" min="0.05" max="1.40" step="0.05" value="0.80" style="width:95px" aria-label="Sampling temperature">
+            <b id="tempReadout" style="color:#fff;font-variant-numeric:tabular-nums">0.80</b>
+            <span style="margin-left:auto;color:#787880;font-size:10px" id="sampleMeta">step 4,000 · 120 chars</span>
+          </div>
+          <div id="storyStream" role="log" aria-live="polite" aria-label="Generated story prose"></div>
+          <div id="evolutionTray" aria-label="Story evolution across training checkpoints">
+            <div class="evo-hdr"><span>EVOLUTION SNAPSHOTS</span><span>CLICK TO SCRUB</span></div>
+            <div id="evoList"></div>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span id="footerStatus">Initializing Web Worker &amp; loading corpus.txt (255 KB, CDLA-Sharing-1.0)…</span>
+    <span>corpus.txt: TinyStories validation (Eldan &amp; Li, CDLA-Sharing-1.0) · code &amp; .sel models: MIT · <a href="https://github.com/tjamescouch/babytalk" target="_blank" rel="noopener">github.com/tjamescouch/babytalk</a></span>
+  </footer>
+  <div id="attnTooltip"></div>
+  <div id="srLive" class="sr-only" aria-live="polite"></div>
+</div>
+<script type="module" src="./app.mjs"></script>
+</body>
+</html>

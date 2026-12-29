@@ -1,0 +1,263 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>babytalk: WebGPU WGSL vs float64 referee &amp; live workbench smoke check</title>
+<iframe id="workbench" src="/viewer/index.html" style="width:1280px;height:800px;border:0"></iframe>
+<script type="module">
+import { WebGpuSelEngine } from "/viewer/gpu_engine.mjs";
+import {
+  V,
+  L,
+  BATCH,
+  TALK_NUM_PARAMS,
+  tokenizeCorpus,
+  Mulberry32,
+  fillBatchBuffers,
+  mumbleLossAndGrad,
+  parrotLossAndGrad,
+  talkLossAndGrad,
+  talkProbeSingle,
+  adamStepCpu,
+} from "/viewer/cpu_engine.mjs";
+
+const errors = [];
+window.addEventListener("error", (e) => errors.push(`window.error: ${e.message}`));
+window.addEventListener("unhandledrejection", (e) => errors.push(`unhandledrejection: ${e.reason}`));
+
+const frame = document.getElementById("workbench");
+
+async function waitFor(pred, timeoutMs = 15000) {
+  const t0 = performance.now();
+  while (performance.now() - t0 < timeoutMs) {
+    const val = pred();
+    if (val) return val;
+    await new Promise((r) => setTimeout(r, 60));
+  }
+  throw new Error("Timed out waiting for workbench UI condition");
+}
+
+const report = {
+  errors,
+  webgpuAvailable: false,
+  adapterLabel: null,
+  parity: {},
+  ui: {},
+};
+
+try {
+  // 1. Differential WebGPU WGSL vs float64 CPU referee across mumble, parrot, and talk
+  const rawCorpus = await (await fetch("/corpus.txt")).text();
+  const corpus = tokenizeCorpus(rawCorpus);
+  const gpu = await WebGpuSelEngine.create();
+  if (gpu) {
+    report.webgpuAvailable = true;
+    report.adapterLabel = gpu.adapterLabel;
+
+    const rng = new Mulberry32(777);
+    const starts = Array.from({ length: BATCH }, (_, i) => corpus.cut + i * 7);
+    const xb = new Float32Array(BATCH * L);
+    const yb = new Float32Array(BATCH * L);
+    fillBatchBuffers(corpus.tokens, starts, xb, yb);
+
+    // mumble parity
+    {
+      const th = new Float32Array(V);
+      for (let i = 0; i < V; i++) th[i] = rng.nextGaussian() * 0.25;
+      const m = new Float32Array(V);
+      const v = new Float32Array(V);
+      const gCpu = new Float64Array(V);
+      const lossCpu = mumbleLossAndGrad(Float64Array.from(th), yb, BATCH, gCpu);
+      const thCpu = Float64Array.from(th);
+      const mCpu = new Float64Array(V);
+      const vCpu = new Float64Array(V);
+      adamStepCpu(thCpu, gCpu, mCpu, vCpu, 1, 0.1);
+
+      const lossGpuArr = await gpu.runTarget("mumble_eval", { theta_mumble: th, yb });
+      const thGpu = Float32Array.from(th);
+      const { losses, lastGrad } = await gpu.runTrainBurst(
+        "mumble",
+        thGpu,
+        m,
+        v,
+        [{ xb, yb }],
+        0,
+        0.1,
+        true
+      );
+
+      let maxGradGap = 0;
+      let maxParamGap = 0;
+      for (let i = 0; i < V; i++) {
+        maxGradGap = Math.max(maxGradGap, Math.abs(lastGrad[i] - gCpu[i]));
+        maxParamGap = Math.max(maxParamGap, Math.abs(thGpu[i] - thCpu[i]));
+      }
+      report.parity.mumble = {
+        evalLossGap: Math.abs(lossGpuArr[0] - lossCpu),
+        trainLossGap: Math.abs(losses[0] - lossCpu),
+        maxGradGap,
+        maxParamGap,
+      };
+    }
+
+    // parrot parity
+    {
+      const D = V * V;
+      const th = new Float32Array(D);
+      for (let i = 0; i < D; i++) th[i] = rng.nextGaussian() * 0.2;
+      const m = new Float32Array(D);
+      const v = new Float32Array(D);
+      const gCpu = new Float64Array(D);
+      const lossCpu = parrotLossAndGrad(Float64Array.from(th), xb, yb, BATCH, gCpu);
+      const thCpu = Float64Array.from(th);
+      const mCpu = new Float64Array(D);
+      const vCpu = new Float64Array(D);
+      adamStepCpu(thCpu, gCpu, mCpu, vCpu, 1, 0.1);
+
+      const lossGpuArr = await gpu.runTarget("parrot_eval", { theta_parrot: th, xb, yb });
+      const thGpu = Float32Array.from(th);
+      const { losses, lastGrad } = await gpu.runTrainBurst(
+        "parrot",
+        thGpu,
+        m,
+        v,
+        [{ xb, yb }],
+        0,
+        0.1,
+        true
+      );
+
+      let maxGradGap = 0;
+      let maxParamGap = 0;
+      for (let i = 0; i < D; i++) {
+        maxGradGap = Math.max(maxGradGap, Math.abs(lastGrad[i] - gCpu[i]));
+        maxParamGap = Math.max(maxParamGap, Math.abs(thGpu[i] - thCpu[i]));
+      }
+      report.parity.parrot = {
+        evalLossGap: Math.abs(lossGpuArr[0] - lossCpu),
+        trainLossGap: Math.abs(losses[0] - lossCpu),
+        maxGradGap,
+        maxParamGap,
+      };
+    }
+
+    // talk parity (all 34,112 parameters + 16x16 attention probe)
+    {
+      const D = TALK_NUM_PARAMS;
+      const th = new Float32Array(D);
+      for (let i = 0; i < D; i++) th[i] = rng.nextGaussian() * 0.08;
+      const m = new Float32Array(D);
+      const v = new Float32Array(D);
+      const gCpu = new Float64Array(D);
+      const lossCpu = talkLossAndGrad(Float64Array.from(th), xb, yb, BATCH, gCpu);
+      const thCpu = Float64Array.from(th);
+      const mCpu = new Float64Array(D);
+      const vCpu = new Float64Array(D);
+      adamStepCpu(thCpu, gCpu, mCpu, vCpu, 1, 0.01);
+
+      const lossGpuArr = await gpu.runTarget("talk_eval", { theta_talk: th, xb, yb });
+      const thGpu = Float32Array.from(th);
+      const { losses, lastGrad } = await gpu.runTrainBurst(
+        "talk",
+        thGpu,
+        m,
+        v,
+        [{ xb, yb }],
+        0,
+        0.01,
+        true
+      );
+
+      let maxGradGap = 0;
+      let maxParamGap = 0;
+      let worstIdx = 0;
+      for (let i = 0; i < D; i++) {
+        const dg = Math.abs(lastGrad[i] - gCpu[i]);
+        if (dg > maxGradGap) {
+          maxGradGap = dg;
+          worstIdx = i;
+        }
+        maxParamGap = Math.max(maxParamGap, Math.abs(thGpu[i] - thCpu[i]));
+      }
+
+      // Probe parity
+      const xpIds = Uint8Array.from(Array.from("Once upon a time").map((c) => corpus.stoi.get(c)));
+      const xpF32 = Float32Array.from(xpIds);
+      const prCpu = talkProbeSingle(Float64Array.from(th), xpIds);
+      const prGpu = await gpu.runTarget("talk_probe", { theta_talk: th, xp: xpF32 });
+      let maxAttnGap = 0;
+      for (let i = 0; i < 256; i++) {
+        maxAttnGap = Math.max(maxAttnGap, Math.abs(prGpu[i] - prCpu.attn[i]));
+      }
+      let maxLogitGap = 0;
+      for (let i = 0; i < 16 * 65; i++) {
+        maxLogitGap = Math.max(maxLogitGap, Math.abs(prGpu[256 + i] - prCpu.logits[i]));
+      }
+
+      report.parity.talk = {
+        evalLossGap: Math.abs(lossGpuArr[0] - lossCpu),
+        trainLossGap: Math.abs(losses[0] - lossCpu),
+        maxGradGap,
+        worstGradIdx: worstIdx,
+        maxParamGap,
+        maxAttnGap,
+        maxLogitGap,
+      };
+    }
+    gpu.destroy();
+  }
+
+  // 2. End-to-end live UI check inside /viewer/index.html iframe
+  await waitFor(() => frame.contentDocument?.getElementById("footerStatus")?.textContent?.startsWith("Ready"));
+  const doc = frame.contentDocument;
+  frame.contentWindow.addEventListener("error", (e) => errors.push(`iframe.error: ${e.message}`));
+
+  await waitFor(() => doc.querySelectorAll("#storyStream [data-token]").length >= 50);
+
+  const initialReadout = doc.getElementById("lossReadout").textContent;
+  const rungCount = doc.querySelectorAll("header [data-rung]").length;
+  const hasHeadAttr = Boolean(doc.querySelector("[data-head]"));
+  const tokenCount = doc.querySelectorAll("[data-token]").length;
+  const selText = doc.getElementById("selCodeWrap").textContent;
+
+  // Scrub to step 0 and run live training steps from ~4.49 nats/char
+  doc.getElementById("fromZeroBtn").click();
+  await waitFor(() => {
+    const stepTxt = doc.getElementById("stepReadout").textContent.replace(/,/g, "");
+    return Number(stepTxt) === 0 || Number(stepTxt) < 500;
+  }, 10000);
+  await waitFor(() => {
+    const stepTxt = doc.getElementById("stepReadout").textContent.replace(/,/g, "");
+    const n = Number(stepTxt);
+    return n >= 24 && n < 2000;
+  }, 20000);
+  doc.getElementById("trainBtn").click(); // pause
+
+  const afterStep = Number(doc.getElementById("stepReadout").textContent.replace(/,/g, ""));
+  const afterReadout = doc.getElementById("lossReadout").textContent;
+
+  // Verify out-of-vocab probe warning handling
+  const probeInput = doc.getElementById("probeInput");
+  probeInput.value = "Once upon a 🚀";
+  probeInput.dispatchEvent(new Event("input", { bubbles: true }));
+  await waitFor(() => doc.getElementById("probeWarn").style.display !== "none");
+  const warnText = doc.getElementById("probeWarn").textContent;
+
+  report.ui = {
+    initialReadout,
+    rungCount,
+    hasHeadAttr,
+    tokenCount,
+    hasTalkSelCode: selText.includes("attn(dm, dk)") && selText.includes("talk = @"),
+    trainedStepsFromZero: afterStep,
+    afterReadout,
+    warnText,
+  };
+} catch (err) {
+  report.fatal = `${err?.message}\n${err?.stack}`;
+}
+
+await fetch("/result", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(report),
+});
+</script>

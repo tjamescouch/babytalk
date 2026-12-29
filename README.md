@@ -5,6 +5,8 @@ you can read. No framework, no training loop, no python — the repo is
 [sel](https://github.com/tjamescouch/sel), pngs, and text. The model is
 a selection; training is what `@` means.
 
+**[Live WebGPU `@` Workbench → `tjamescouch.github.io/babytalk`](https://tjamescouch.github.io/babytalk/)** — train or scrub `mumble`, `parrot`, `talk`, and silicon-distilled `taught` directly in the browser on `sel2metal`-emitted WebGPU WGSL forward + symbolic VJP + Adam shaders (with automatic `Float32Array` CPU fallback).
+
 ```math
 \hat\theta \;=\; \arg\min_{\theta}\ \mathbb{E}_{(x,\,y) \sim D_{\mathrm{tr}}}\ \frac{1}{L}\sum_{i} \mathrm{xent}\big(\mathrm{net}_\theta(x)_i,\; y_i\big)
 ```

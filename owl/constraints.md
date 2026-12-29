@@ -7,7 +7,7 @@ invariants, closed-language boundaries, and deployment rules across the `.sel` l
 > every language model on the ladder (`mumble`, `parrot`, `talk`) is defined once as a pure `@` (`argmin`) expression in `src/models/*.sel` with zero device, autograd, or training-loop annotations inside `net`; never hand-write wgsl backward shaders when lowering browser training kernels from `.sel` via `sel2metal`.
 
 - keep `talk`'s core architecture (`embed(V, 64) >> posenc(L, 64) >> attn(64, 32) >> ffn(64, 128) >> out(64, V)` at `L = 16`, `34,112` weights at `V = 65`) unchanged so `src/models/talk.sel`, distilled `taught`, `synth/` q5.11 roms, and the browser workbench share identical parameter shapes.
-- commit generated browser wgsl/js bundles and pre-baked checkpoint artifacts under `viewer/` once built so github pages and contributors run with zero server or local compiler setup [not-implemented: webgpu browser trainer].
+- commit generated browser wgsl/js bundles and pre-baked checkpoint artifacts under `viewer/` once built so github pages and contributors run with zero server or local compiler setup.
 
 ## closed-language rtl boundary (`closed.json`)
 
@@ -18,7 +18,7 @@ invariants, closed-language boundaries, and deployment rules across the `.sel` l
 
 - core model definitions and ci ladder: `sel` (`selection-calculus`), `sellab`, python 3.11, `jax[cpu]`, `numpy`, `matplotlib`.
 - silicon path (`synth/`): `sel2rtl`, `iverilog`, node 22, `owaveform`.
-- browser workbench (`viewer/`): static `viewer/index.html`, vanilla es modules, web workers, canvas 2d / svg phosphor rendering, and webgpu wgsl with pure typed-array cpu fallback (`zero` backend servers, `zero` third-party frontend frameworks) [not-implemented: webgpu browser trainer].
+- browser workbench (`viewer/`): static `viewer/index.html`, vanilla es modules, web workers, canvas 2d / svg phosphor rendering, and webgpu wgsl with pure typed-array cpu fallback (`zero` backend servers, `zero` third-party frontend frameworks).
 
 ## corpus isolation & licensing
 
