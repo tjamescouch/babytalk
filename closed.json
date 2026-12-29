@@ -1,7 +1,9 @@
 {
   "harnesses": {
     "synth/distill_taught.py": "writes only the Stage 4 testbench and weight file; the design is gen_lm.py's",
-    "synth/gen_parrot.py": "writes only the parrot pair's testbenches; sel2rtl compiles both chips from synth/chips/"
+    "synth/gen_parrot.py": "writes only the parrot pair's testbenches; sel2rtl compiles both chips from synth/chips/",
+    "synth/board_icesugar_pro/uart.v": "iCESugar-Pro 115200 8N1 UART framing for board bring-up",
+    "synth/board_icesugar_pro/gen_board_lm.py": "iCESugar-Pro BRAM-pipelined board wrapper and testbench harness for gen_lm.py's Stage 3/4 storyteller"
   },
   "burn_down": {
     "synth/gen_lm.py": "the Stage 3 storyteller, hand-written Verilog"

@@ -151,9 +151,13 @@ saturation rails triggered), and its exported `taught_lm_w.hex` runs on
 all four RTL designs against Lattice ECP5 in Yosys (`synth/ecp5_audit.py`)
 places `parrot_post.v` (`1,788` `LUT4`) and
 `parrot_pre.v` (`362` `LUT4`, `2` `MULT18X18D`, `15` block RAMs) straight onto an
-`LFE5U-25F`, while `talk_lm.v`'s arithmetic datapath maps to **`26`
-`MULT18X18D` DSP slices** (inside `LFE5U-25F`'s 28-DSP ceiling, and
-reducible to `4` DSPs by sharing the active state's multiplier).
+`LFE5U-25F`, while [`synth/board_icesugar_pro/`](synth/board_icesugar_pro/README.md)
+places, routes, and runs the **entire 34,112-weight distilled `taught`
+transformer on physical `iCESugar-Pro` (`LFE5U-25F-6BG256C`) silicon** (`44 / 56`
+`DP16KD` block RAMs, `3 / 28` `MULT18X18D` DSP slices, `5,111 / 24,288` LUTs = `21%`,
+`45.55 MHz` `Fmax`), streaming **256 TinyStories characters at `33.7 chars/sec` over
+`115200 8N1` UART with 100% byte-for-byte parity against `qref.py`**
+(**[Open Live Silicon Capture (`transformer_silicon_capture.vcd`) in `owaveform` →](https://tjamescouch.github.io/owaveform/?vcd=https://raw.githubusercontent.com/tjamescouch/babytalk/main/synth/board_icesugar_pro/transformer_silicon_capture.vcd)**).
 
 And the parrot is on silicon **both ways** through
 [sel2rtl](https://github.com/tjamescouch/sel2rtl) →

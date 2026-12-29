@@ -1,0 +1,12 @@
+*.vvp
+*.out
+*.log
+*.json
+!ref_story.json
+*.config
+*.bit
+*.hex
+talk_lm_bram.v
+top.v
+tb_core.v
+tb_top.v
