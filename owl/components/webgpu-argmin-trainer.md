@@ -1,33 +1,33 @@
 # webgpu-argmin-trainer
 
-browser web-worker execution engine running `sel2metal`-lowered webgpu wgsl forward, symbolic vector-jacobian backward, and adam update kernels live over `corpus.txt`, with instant pre-baked checkpoint playback and a typed-array cpu mini-batch fallback.
+browser web-worker execution engine running lowered webgpu forward, symbolic vector-jacobian backward, and adam update kernels live over `corpus.txt`, with instant pre-baked checkpoint playback and a typed-array cpu fallback.
 
 ## state
 
-- tokenized `corpus.txt` (`uint8` stream over `V = 65` sorted characters) split identically to `src/corpus.sel` into `Dtr` (`229,854` windows of `L = 16`) and `Dte` (`25,540` windows)
-- gpu storage buffers (or `Float32Array` cpu fallback buffers) holding active model parameters, symbolic gradients, and adam first and second moments `(m, v)` for `mumble` (`65` params), `parrot` (`4,225` params), and `talk` (`34,112` params)
-- deterministic prng minibatch cursor, step counter, active learning rate, and rolling `Dtr` / `Dte` loss telemetry ring
-- bundled checkpoint snapshots along `talk`'s `0..4,000`-step training trajectory (plus converged `mumble`, `parrot`, and distilled `taught` weights) for zero-wait timeline scrubbing
+- tokenized `corpus.txt` (`uint8` stream over `V = 65` sorted characters) partitioned identically to `src/corpus.sel` into `229,854` training windows and `25,540` held-out windows of length `L = 16`
+- gpu storage buffers (or `Float32Array` cpu fallback buffers) holding active model parameters, symbolic gradients, and adam first and second moments for `mumble` (`65` weights), `parrot` (`4,225` weights), and `talk` (`34,112` weights)
+- deterministic minibatch PRNG cursor, step counter, active learning rate, and rolling training and held-out `nats/char` telemetry ring
+- bundled checkpoint snapshots along `talk`'s `0..4,000`-step training trajectory (plus converged `mumble`, `parrot`, and silicon-distilled `taught` weights) for zero-wait timeline scrubbing
 
 ## capabilities
 
-- execute `sel2metal`-lowered webgpu wgsl compute pipelines for `mumble`, `parrot`, and `talk` forward evaluation, symbolic reverse-mode vjp gradient accumulation, and bias-corrected adam steps (`batch = 64`, `lr = 0.01` for `talk`) inside a dedicated web worker
-- stream live per-step training `nats/char`, periodic held-out `Dte` `nats/char`, `16 x 16` causal `attn_map` weights on probe prompts, next-character probability distributions, and autoregressive story samples back to the main thread
+- execute `sel2metal`-lowered WebGPU WGSL compute pipelines for `mumble`, `parrot`, and `talk` forward evaluation, symbolic reverse-mode gradient accumulation, and bias-corrected Adam steps (`batch = 64`, `lr = 0.01` for `talk`) inside a dedicated Web Worker
+- stream live per-step training `nats/char`, periodic held-out `nats/char`, `16 x 16` causal attention weights on probe prompts, next-character probability distributions, and autoregressive story samples back to the main thread
 - scrub instantaneously across pre-baked training checkpoints (`step 0` through `step 4,000`, plus distilled `taught`) and resume live gradient updates from any selected checkpoint
-- fall back automatically to a deterministic `Float32Array` cpu mini-batch engine inside the same web worker when `navigator.gpu` is unavailable, reducing default batch size if needed to sustain interactive frame rates
+- fall back automatically to a deterministic `Float32Array` CPU mini-batch engine inside the same Web Worker when WebGPU is unavailable, scaling batch size if needed to sustain interactive frame rates
 
 ## interfaces
 
 exposes:
-- worker message protocol accepting `init`, `select-rung` (`mumble` | `parrot` | `talk` | `taught`), `play`, `pause`, `step`, `scrub-checkpoint`, `set-hyperparams`, and `sample-probe` commands
-- structured telemetry messages (`telemetry`, `probe-frame`, `sample-token`, `backend-status`, `error`) posted from worker to ui without blocking main-thread rendering
+- worker message protocol accepting rung selection (`mumble`, `parrot`, `talk`, `taught`), transport (`play`, `pause`, `step`), checkpoint scrubbing, hyperparameter updates, and probe sampling commands
+- structured non-blocking worker events delivering loss telemetry, attention and probability probe frames, streamed sample characters, and active compute-backend status
 
 depends on:
-- [sel-transformer-ladder](sel-transformer-ladder.md) `.sel` definitions as the single mathematical source for lowered wgsl forward and symbolic vjp kernels
+- [sel-transformer-ladder](sel-transformer-ladder.md) `.sel` definitions as the single mathematical source for lowered forward and symbolic gradient kernels
 - static `corpus.txt` and pre-baked checkpoint bundle served alongside `viewer/`
 
 ## invariants
 
-- wgsl forward and vjp backward kernels are compiled from the exact `.sel` expressions in `src/models/*.sel` via `sel2metal` rather than hand-written gradient shaders
-- forward logits and `Dte` `nats/char` computed by the webgpu f32 and cpu fallback engines match the float64 reference (`synth/export.py`) within `1e-4 nats/char` on identical weights
-- live browser training strictly reads windows from `Dtr` (`indices < 229,854`) and never trains on `Dte` windows
+- forward and reverse-mode backward kernels are compiled directly from `src/models/*.sel` rather than hand-written gradient shaders
+- forward logits and held-out `nats/char` computed by the WebGPU `f32` and CPU fallback engines match the `float64` reference within `1e-4 nats/char` on identical weights
+- live browser training reads strictly from training windows (`indices < 229,854`) and never updates gradients on held-out windows
